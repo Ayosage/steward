@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Db } from '../src/db/index.js'
 import { matches, seats } from '../src/db/schema.js'
-import { leaderboard, playerStats } from '../src/stats.js'
+import { leaderboard, playerStats, topWinners } from '../src/stats.js'
 import { testDb } from './helpers/db.js'
 
 let nextCode = 0
@@ -60,5 +60,30 @@ describe('leaderboard', () => {
     const rows = await leaderboard(db, 'g1', 'catan')
     expect(rows.map((r) => r.discordUserId)).toEqual(['u2', 'u1', 'u3'])
     expect(rows[0]).toEqual({ discordUserId: 'u2', games: 2, wins: 2, winRate: 1 })
+  })
+})
+
+describe('topWinners', () => {
+  it('ranks winners of completed matches in this server by wins, under their latest name', async () => {
+    const db = await testDb()
+    let k = 0
+    const play = async (over: Partial<typeof matches.$inferInsert>, people: [string | null, string | null, boolean][]) => {
+      k++
+      const [m] = await db.insert(matches).values({
+        guildId: 'g1', channelId: 'c1', gameSlug: 'catan', code: `T${k}`, joinUrl: 'http://p/', callbackToken: `cb_top${k}`,
+        createdByDiscordId: 'a', players: 4, bots: 0, status: 'completed', ...over,
+      }).returning()
+      for (const [id, name, winner] of people)
+        await db.insert(seats).values({ matchId: m!.id, seatToken: `st_top${k}_${id}_${name}`, discordUserId: id, displayName: name, winner })
+    }
+    await play({}, [['a', 'Old Ana', true], ['b', 'Bo', false]])
+    await play({}, [['a', 'Ana', true], ['c', null, false]])
+    await play({}, [['c', null, true], [null, 'Guest', false]])
+    await play({}, [[null, 'Guest', true]])
+    await play({ status: 'abandoned' }, [['b', 'Bo', true]])
+    await play({ guildId: 'g2' }, [['b', 'Bo', true]])
+    await play({ gameSlug: 'wordy' }, [['b', 'Bo', true]])
+    expect(await topWinners(db, 'g1', 'catan', 5)).toEqual([{ name: 'Ana', wins: 2 }, { name: 'Player', wins: 1 }])
+    expect(await topWinners(db, 'g1', 'catan', 1)).toHaveLength(1)
   })
 })

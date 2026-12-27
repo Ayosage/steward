@@ -45,3 +45,14 @@ export function resultEmbed(game: GameDef, match: MatchRow, seatRows: SeatRow[])
     .addFields({ name: 'Room code', value: `\`${match.code}\``, inline: true })
     .setColor(completed ? 0x3f9e58 : 0x8f6e2c)
 }
+
+/** The Join post for a match opened from the hub, so people in the channel can join without it. */
+export function hubMatchMessage(game: GameDef, match: MatchRow) {
+  return {
+    content: `<@${match.createdByDiscordId}> opened a match from the hub.`,
+    embeds: [matchEmbed(game, match)],
+    components: [joinRow(match.id)],
+    // naming the host should not ping them about their own match
+    allowedMentions: { parse: [] },
+  }
+}

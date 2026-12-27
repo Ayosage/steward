@@ -7,6 +7,7 @@ import { catanCommand } from './catan.js'
 import { configCommand } from './config.js'
 import { gamenightCommand } from './gamenight.js'
 import { gamesCommand } from './games.js'
+import { hubCommand } from './hub.js'
 import { leaderboardCommand } from './leaderboard.js'
 import { playCommand } from './play.js'
 import { rolesCommand } from './roles.js'
@@ -31,5 +32,6 @@ export const commands: ReadonlyMap<string, Command> = new Map<string, Command>(
     configCommand,
     rolesCommand,
     gamenightCommand,
+    hubCommand,
   ].map((c) => [c.data.name, c] as const),
 )

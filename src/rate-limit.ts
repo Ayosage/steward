@@ -71,3 +71,47 @@ export function createRateLimiter(opts: RateLimiterOptions): RateLimiter {
     size: () => buckets.size,
   }
 }
+
+export interface WindowLimiterOptions {
+  limit: number
+  windowMs: number
+  /** Hard cap on tracked keys, as above. */
+  maxKeys?: number
+  now?: () => number
+}
+
+/**
+ * Never more than `limit` in any stretch of `windowMs`. A token bucket refills
+ * while it is being spent, so it lets through nearly twice its burst in the
+ * first window; use this one where the number is a promise.
+ */
+export function createWindowLimiter(opts: WindowLimiterOptions): RateLimiter {
+  const { limit, windowMs } = opts
+  const maxKeys = opts.maxKeys ?? 10_000
+  const now = opts.now ?? Date.now
+  /** When each request in the window was let through, oldest first. */
+  const taken = new Map<string, number[]>()
+
+  const sweep = (t: number): void => {
+    for (const [key, times] of taken) if (t - times.at(-1)! >= windowMs) taken.delete(key)
+  }
+
+  return {
+    take(key) {
+      const t = now()
+      if (!taken.has(key) && taken.size >= maxKeys) {
+        sweep(t)
+        if (taken.size >= maxKeys) return { allowed: false, retryAfter: Math.ceil(windowMs / 1000) }
+      }
+      const recent = (taken.get(key) ?? []).filter((at) => t - at < windowMs)
+      if (recent.length >= limit) {
+        taken.set(key, recent)
+        return { allowed: false, retryAfter: Math.max(1, Math.ceil((recent[0]! + windowMs - t) / 1000)) }
+      }
+      recent.push(t)
+      taken.set(key, recent)
+      return { allowed: true, retryAfter: 0 }
+    },
+    size: () => taken.size,
+  }
+}

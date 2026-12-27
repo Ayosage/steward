@@ -1,30 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AddressInfo } from 'node:net'
 import http from 'node:http'
-import type { Db } from '../src/db/index.js'
 import { matches, seats } from '../src/db/schema.js'
 import { createHealthCheck, type HealthCheckOptions } from '../src/health.js'
 import { createWebhookServer, MAX_BODY_BYTES } from '../src/webhook-server.js'
-import { testDb } from './helpers/db.js'
-
-/** Records every query the handler makes, so a test can prove work happened before auth — or did not. */
-function countingDb(db: Db): { db: Db; calls: string[] } {
-  const calls: string[] = []
-  const watched = new Set(['select', 'insert', 'update', 'delete', 'execute', 'transaction'])
-  const proxied = new Proxy(db as object, {
-    get(target, prop, receiver) {
-      const value = Reflect.get(target, prop, receiver)
-      if (typeof value === 'function' && typeof prop === 'string' && watched.has(prop)) {
-        return (...args: unknown[]) => {
-          calls.push(prop)
-          return (value as (...a: unknown[]) => unknown).apply(target, args)
-        }
-      }
-      return value
-    },
-  })
-  return { db: proxied as Db, calls }
-}
+import { countingDb, testDb } from './helpers/db.js'
 
 interface RawResult {
   status: number | undefined

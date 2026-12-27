@@ -37,7 +37,7 @@ describe('launchMatch', () => {
     expect(row.expiresAt).toEqual(new Date(LAUNCHED.expiresAt))
     expect(hostSeat.discordUserId).toBe('u1')
     expect(hostSeat.seatToken).toBe(body.host!.seatToken)
-    expect(personalUrl).toBe(`http://play.example/?join=ABCD&seat=${hostSeat.seatToken}`)
+    expect(personalUrl).toBe(`http://play.example/?join=ABCD&seat=${hostSeat.seatToken}&name=Ayo`)
     expect(await db.select().from(seats)).toHaveLength(1)
   })
 

@@ -1,8 +1,10 @@
 import { and, eq } from 'drizzle-orm'
 import type { Db } from './db/index.js'
 import { matches, seats, type MatchRow, type SeatRow } from './db/schema.js'
-import { createGameMatch } from './game-client.js'
+import { createGameMatch, type LiveTable } from './game-client.js'
 import type { GameDef } from './games.js'
+import { guildChanged } from './guild-changes.js'
+import { tableName } from './names.js'
 import { newToken } from './tokens.js'
 
 export interface LaunchMatchArgs {
@@ -36,7 +38,7 @@ export async function launchMatch(args: LaunchMatchArgs): Promise<LaunchedMatch>
     callback: { url: `${args.publicBaseUrl}/webhooks/results`, token: callbackToken },
     host: { seatToken: hostSeatToken, displayName: args.host.displayName },
   })
-  return args.db.transaction(async (tx) => {
+  const saved = await args.db.transaction(async (tx) => {
     const [match] = await tx
       .insert(matches)
       .values({
@@ -61,21 +63,26 @@ export async function launchMatch(args: LaunchMatchArgs): Promise<LaunchedMatch>
         displayName: args.host.displayName,
       })
       .returning()
-    return { match: match!, hostSeat: hostSeat!, personalUrl: personalJoinUrl(match!.joinUrl, hostSeatToken) }
+    return { match: match!, hostSeat: hostSeat!, personalUrl: personalJoinUrl(match!.joinUrl, hostSeatToken, args.host.displayName) }
   })
+  guildChanged(args.guildId)
+  return saved
 }
 
 export class MatchClosedError extends Error {}
 export class MatchFullError extends Error {}
+export class MatchStartedError extends Error {}
 
-/** joinUrl + `&seat=<token>` — tokens are opaque to the game; it binds token → seat. */
-export function personalJoinUrl(joinUrl: string, seatToken: string): string {
+/** joinUrl + `&seat=<token>` — tokens are opaque to the game; it binds token → seat. The name is what the table shows. */
+export function personalJoinUrl(joinUrl: string, seatToken: string, name?: string): string {
   const u = new URL(joinUrl)
   u.searchParams.set('seat', seatToken)
+  const shown = tableName(name ?? '')
+  if (shown) u.searchParams.set('name', shown)
   return u.toString()
 }
 
-const ACTIVE_GRACE_MS = 24 * 60 * 60 * 1000
+export const ACTIVE_GRACE_MS = 24 * 60 * 60 * 1000
 
 /** Same rule the sweep applies: pending dies at expiry, active gets 24h for a late webhook. */
 export function isExpired(match: Pick<MatchRow, 'status' | 'expiresAt'>, now: Date): boolean {
@@ -91,27 +98,37 @@ export interface MintedSeat {
   reused: boolean
 }
 
+/**
+ * A seat for this person, or the one they already have. Pass `live` whenever the
+ * game answered: the host can resize the table there, and people can sit down by
+ * room code, so the saved size is only a fallback for when the game is silent.
+ */
 export async function mintSeat(
   db: Db,
-  match: MatchRow,
+  known: MatchRow,
   user: { id: string; displayName: string },
   now: Date = new Date(),
+  live?: LiveTable,
 ): Promise<MintedSeat> {
-  if (match.status !== 'pending' && match.status !== 'active') throw new MatchClosedError('match is closed')
-  // Expiry is judged here, not left to the sweep: the sweep now runs only when the
-  // scheduler wakes, so a row can sit past its expiry for hours with status unchanged.
-  if (isExpired(match, now)) throw new MatchClosedError('match is closed')
   // Row-lock the match so concurrent Join clicks serialize; the partial unique
   // index on (match_id, discord_user_id) backstops the reuse check.
-  return db.transaction(async (tx) => {
-    await tx.select({ id: matches.id }).from(matches).where(eq(matches.id, match.id)).for('update')
+  const minted = await db.transaction(async (tx) => {
+    // Judge the row as it is now: a result can land while the caller was asking the game.
+    const [match] = await tx.select().from(matches).where(eq(matches.id, known.id)).for('update')
+    if (match?.status !== 'pending' && match?.status !== 'active') throw new MatchClosedError('match is closed')
+    // Expiry is judged here, not left to the sweep: the sweep now runs only when the
+    // scheduler wakes, so a row can sit past its expiry for hours with status unchanged.
+    if (isExpired(match, now)) throw new MatchClosedError('match is closed')
     const [existing] = await tx
       .select()
       .from(seats)
       .where(and(eq(seats.matchId, match.id), eq(seats.discordUserId, user.id)))
-    if (existing) return { seat: existing, personalUrl: personalJoinUrl(match.joinUrl, existing.seatToken), reused: true }
+    if (existing) return { seat: existing, personalUrl: personalJoinUrl(match.joinUrl, existing.seatToken, user.displayName), reused: true }
+    if (live?.phase === 'ended') throw new MatchClosedError('match is over')
+    if (live && live.phase !== 'waiting') throw new MatchStartedError('match has already started')
     const taken = await tx.select().from(seats).where(eq(seats.matchId, match.id))
-    if (taken.length >= match.players - match.bots) throw new MatchFullError('all seats are taken')
+    const capacity = live?.capacity ?? match.players - match.bots
+    if (Math.max(taken.length, live?.humans ?? 0) >= capacity) throw new MatchFullError('all seats are taken')
     const [seat] = await tx
       .insert(seats)
       .values({
@@ -122,6 +139,8 @@ export async function mintSeat(
       })
       .returning()
     if (match.status === 'pending') await tx.update(matches).set({ status: 'active' }).where(eq(matches.id, match.id))
-    return { seat: seat!, personalUrl: personalJoinUrl(match.joinUrl, seat!.seatToken), reused: false }
+    return { seat: seat!, personalUrl: personalJoinUrl(match.joinUrl, seat!.seatToken, user.displayName), reused: false }
   })
+  if (!minted.reused) guildChanged(known.guildId)
+  return minted
 }
