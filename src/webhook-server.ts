@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm'
 import type { Db, DbStatus } from './db/index.js'
 import { matches, type MatchRow, type SeatRow } from './db/schema.js'
 import { createHealthCheck, type HealthReport } from './health.js'
+import { clientKey, lingerClose, readBody } from './http.js'
 import { createRateLimiter, type RateLimiter } from './rate-limit.js'
 import { processResult, resultSchema } from './results.js'
 
@@ -12,15 +13,6 @@ export const MAX_BODY_BYTES = 64 * 1024
 /** Shape of a token minted by `newToken('cb')`. Cheap screen before any database work. */
 const CALLBACK_TOKEN = /^cb_[A-Za-z0-9_-]{1,128}$/
 
-/**
- * After an early rejection the rest of the upload is read and thrown away rather than
- * buffered, so the caller can still read the response instead of getting a reset socket
- * (nginx calls this a lingering close). Nothing is retained; these two budgets bound how
- * long a rejected caller may keep talking.
- */
-const LINGER_MS = 1_000
-const LINGER_BYTES = 16 * 1024 * 1024
-
 export interface WebhookDeps {
   db: Db
   /** Best-effort embed posting — runs after the 2xx; a Discord outage never makes the game retry. */
@@ -29,6 +21,8 @@ export interface WebhookDeps {
   isGatewayReady: () => boolean
   /** Last observed query outcome for /healthz; defaults to `unknown` and is never probed. */
   dbStatus?: () => DbStatus
+  /** Answers everything under /hub, with its own limits and origin. Absent when the hub is not set up. */
+  hub?: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>
   /** Overrides for tests; production uses the defaults. */
   rateLimit?: RateLimiter
   health?: () => Promise<HealthReport>
@@ -61,18 +55,6 @@ interface Ctx {
   maxBodyBytes: number
 }
 
-/**
- * `fly-client-ip` is set by the Fly proxy, which is the only path to this port in
- * production (`http_service`, no public machine IP). Locally there is no proxy, so
- * fall back to the socket. `x-forwarded-for` is deliberately not trusted: any client
- * can send it, and trusting it would let one attacker spend every bucket in the map.
- */
-function clientKey(req: http.IncomingMessage): string {
-  const fly = req.headers['fly-client-ip']
-  const header = Array.isArray(fly) ? fly[0] : fly
-  return header?.trim() || req.socket.remoteAddress || 'unknown'
-}
-
 async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: Ctx): Promise<void> {
   const { deps } = ctx
   const send = (status: number, body: unknown, headers: Record<string, string> = {}): void => {
@@ -89,6 +71,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
     const report = await ctx.health()
     return send(report.ok ? 200 : 503, report)
   }
+  if (deps.hub && /^\/hub(?:[/?]|$)/.test(req.url ?? '')) return deps.hub(req, res)
   if (req.method !== 'POST' || req.url !== '/webhooks/results') return send(404, { error: 'not found' })
 
   const verdict = ctx.rateLimit.take(clientKey(req))
@@ -140,49 +123,4 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
       send(200, { ok: true })
       deps.onResult(outcome.match, outcome.seats).catch((e) => console.error('[webhook] result posting failed:', e))
   }
-}
-
-/** Drain and discard the rest of a request under a time and byte budget, then hang up. */
-function lingerClose(req: http.IncomingMessage): void {
-  if (req.readableEnded || req.destroyed) return
-  let discarded = 0
-  const timer = setTimeout(() => req.destroy(), LINGER_MS)
-  timer.unref?.()
-  const stop = (): void => clearTimeout(timer)
-  req.on('data', (chunk: Buffer) => {
-    discarded += chunk.length
-    if (discarded > LINGER_BYTES) {
-      stop()
-      req.destroy()
-    }
-  })
-  req.on('end', stop)
-  req.on('error', stop)
-  req.on('close', stop)
-  req.resume()
-}
-
-type BodyResult = { ok: true; raw: string } | { ok: false; reason: 'too-large' | 'unreadable' }
-
-/** Buffers up to `limit` bytes and stops there — the cap is applied per chunk, not after the fact. */
-function readBody(req: http.IncomingMessage, limit: number): Promise<BodyResult> {
-  return new Promise((resolve) => {
-    const chunks: Buffer[] = []
-    let size = 0
-    let settled = false
-    const done = (result: BodyResult): void => {
-      if (settled) return
-      settled = true
-      resolve(result)
-    }
-    req.on('data', (chunk: Buffer) => {
-      if (settled) return
-      size += chunk.length
-      if (size > limit) return done({ ok: false, reason: 'too-large' })
-      chunks.push(chunk)
-    })
-    req.on('end', () => done({ ok: true, raw: Buffer.concat(chunks).toString('utf8') }))
-    req.on('error', () => done({ ok: false, reason: 'unreadable' }))
-    req.on('close', () => done({ ok: false, reason: 'unreadable' }))
-  })
 }

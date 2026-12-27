@@ -2,6 +2,7 @@ import { and, eq, notInArray } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Db } from './db/index.js'
 import { matches, seats, type MatchRow, type SeatRow } from './db/schema.js'
+import { guildChanged } from './guild-changes.js'
 import { newToken } from './tokens.js'
 
 export const resultSchema = z.object({
@@ -41,32 +42,37 @@ export async function processResult(db: Db, bearerToken: string, report: ResultR
     .returning()
   if (!finalized) return { kind: 'duplicate' }
 
-  for (const s of report.seats) {
-    if (s.seatToken) {
-      const updated = await db
-        .update(seats)
-        .set({
-          ...(s.displayName !== undefined ? { displayName: s.displayName } : {}),
-          placement: s.placement ?? null,
-          winner: s.winner ?? false,
-          stats: s.stats ?? null,
-        })
-        .where(and(eq(seats.matchId, match.id), eq(seats.seatToken, s.seatToken)))
-        .returning()
-      if (updated.length > 0) continue
-      // A token Steward never minted for this match: store the seat, but anonymously.
+  try {
+    for (const s of report.seats) {
+      if (s.seatToken) {
+        const updated = await db
+          .update(seats)
+          .set({
+            ...(s.displayName !== undefined ? { displayName: s.displayName } : {}),
+            placement: s.placement ?? null,
+            winner: s.winner ?? false,
+            stats: s.stats ?? null,
+          })
+          .where(and(eq(seats.matchId, match.id), eq(seats.seatToken, s.seatToken)))
+          .returning()
+        if (updated.length > 0) continue
+        // A token Steward never minted for this match: store the seat, but anonymously.
+      }
+      await db.insert(seats).values({
+        matchId: match.id,
+        seatToken: newToken('st'),
+        discordUserId: null,
+        displayName: s.displayName ?? null,
+        placement: s.placement ?? null,
+        winner: s.winner ?? false,
+        stats: s.stats ?? null,
+      })
     }
-    await db.insert(seats).values({
-      matchId: match.id,
-      seatToken: newToken('st'),
-      discordUserId: null,
-      displayName: s.displayName ?? null,
-      placement: s.placement ?? null,
-      winner: s.winner ?? false,
-      stats: s.stats ?? null,
-    })
-  }
 
-  const allSeats = await db.select().from(seats).where(eq(seats.matchId, match.id))
-  return { kind: 'ok', match: finalized, seats: allSeats }
+    const allSeats = await db.select().from(seats).where(eq(seats.matchId, match.id))
+    return { kind: 'ok', match: finalized, seats: allSeats }
+  } finally {
+    // even if a seat could not be saved, the match is over and the hub should drop it
+    guildChanged(finalized.guildId)
+  }
 }

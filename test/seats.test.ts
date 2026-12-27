@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { eq } from 'drizzle-orm'
 import type { Db } from '../src/db/index.js'
 import { matches, type MatchRow } from '../src/db/schema.js'
-import { MatchClosedError, MatchFullError, mintSeat, personalJoinUrl } from '../src/matches.js'
+import { MatchClosedError, MatchFullError, MatchStartedError, mintSeat, personalJoinUrl } from '../src/matches.js'
 import { testDb } from './helpers/db.js'
 
 async function seedMatch(db: Db, overrides: Partial<typeof matches.$inferInsert> = {}): Promise<MatchRow> {
@@ -21,6 +21,12 @@ async function seedMatch(db: Db, overrides: Partial<typeof matches.$inferInsert>
 describe('personalJoinUrl', () => {
   it('appends the seat token to an URL that already has a query', () => {
     expect(personalJoinUrl('http://play.example/?join=ABCD', 'st_x')).toBe('http://play.example/?join=ABCD&seat=st_x')
+  })
+
+  it('carries the player name so the game can show it', () => {
+    const u = new URL(personalJoinUrl('http://play.example/?join=ABCD', 'st_x', 'Ana & Lou 🎲'))
+    expect(u.searchParams.get('name')).toBe('Ana & Lou 🎲')
+    expect(u.searchParams.get('seat')).toBe('st_x')
   })
 })
 
@@ -82,5 +88,58 @@ describe('mintSeat expiry at read time', () => {
     const db = await testDb()
     const m = await seedMatch(db, { status: 'active', expiresAt: hoursAgo(25) })
     await expect(mintSeat(db, m, { id: 'u2', displayName: 'Alice' }, NOW)).rejects.toBeInstanceOf(MatchClosedError)
+  })
+})
+
+describe('mintSeat with the live table', () => {
+  const NOW = new Date()
+  const live = (over = {}) => ({ phase: 'waiting' as const, capacity: 6, humans: 0, names: [], ...over })
+  const user = (n: number) => ({ id: `u${n}`, displayName: `P${n}` })
+
+  it('seats a fifth player once the host has made the table bigger', async () => {
+    const db = await testDb()
+    const m = await seedMatch(db, { players: 4, bots: 0 })
+    for (const n of [1, 2, 3, 4]) await mintSeat(db, m, user(n))
+    await expect(mintSeat(db, m, user(5))).rejects.toThrow(MatchFullError)
+    const fifth = await mintSeat(db, m, user(5), NOW, live())
+    expect(fifth.reused).toBe(false)
+    expect(fifth.personalUrl).toContain('name=P5')
+  })
+
+  it('is full when the live table is, counting people who came in by code', async () => {
+    const db = await testDb()
+    const m = await seedMatch(db, { players: 4, bots: 0 })
+    await expect(mintSeat(db, m, user(1), NOW, live({ capacity: 3, humans: 3 }))).rejects.toThrow(MatchFullError)
+  })
+
+  it('is full when the host has made the table smaller', async () => {
+    const db = await testDb()
+    const m = await seedMatch(db, { players: 4, bots: 0 })
+    for (const n of [1, 2, 3]) await mintSeat(db, m, user(n))
+    await expect(mintSeat(db, m, user(4), NOW, live({ capacity: 3, humans: 1 }))).rejects.toThrow(MatchFullError)
+  })
+
+  it('turns newcomers away once play has begun, but gives a seated player their link back', async () => {
+    const db = await testDb()
+    const m = await seedMatch(db, { players: 4, bots: 0 })
+    const first = await mintSeat(db, m, user(1), NOW, live())
+    const playing = live({ phase: 'playing', humans: 1 })
+    await expect(mintSeat(db, m, user(2), NOW, playing)).rejects.toThrow(MatchStartedError)
+    expect((await mintSeat(db, m, user(1), NOW, playing)).seat.id).toBe(first.seat.id)
+  })
+
+  it('calls a match that ended closed, not started', async () => {
+    const db = await testDb()
+    const m = await seedMatch(db)
+    await expect(mintSeat(db, m, user(2), NOW, live({ phase: 'ended' }))).rejects.toThrow(MatchClosedError)
+  })
+
+  it('does not reopen a match whose result landed while the game was being asked', async () => {
+    const db = await testDb()
+    const stale = await seedMatch(db)
+    await db.update(matches).set({ status: 'completed' }).where(eq(matches.id, stale.id))
+    await expect(mintSeat(db, stale, user(2))).rejects.toThrow(MatchClosedError)
+    const [after] = await db.select().from(matches).where(eq(matches.id, stale.id))
+    expect(after!.status).toBe('completed')
   })
 })

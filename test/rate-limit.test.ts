@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createRateLimiter } from '../src/rate-limit.js'
+import { createRateLimiter, createWindowLimiter } from '../src/rate-limit.js'
 
 /** Controllable clock: the limiter is pure apart from `now`. */
 function clock(start = 0) {
@@ -51,5 +51,40 @@ describe('rate limiter', () => {
     c.advance(60_000)
     expect(limiter.take('c').allowed).toBe(true)
     expect(limiter.size()).toBeLessThanOrEqual(2)
+  })
+})
+
+describe('createWindowLimiter', () => {
+  it('allows the limit in any window, however the requests are spread', () => {
+    let t = 0
+    const rl = createWindowLimiter({ limit: 5, windowMs: 600_000, now: () => t })
+    let allowed = 0
+    for (; t < 600_000; t += 10_000) if (rl.take('a').allowed) allowed++
+    expect(allowed).toBe(5)
+  })
+
+  it('says when the oldest one leaves the window, and allows again then', () => {
+    let t = 0
+    const rl = createWindowLimiter({ limit: 2, windowMs: 60_000, now: () => t })
+    rl.take('a')
+    t = 20_000
+    rl.take('a')
+    expect(rl.take('a')).toEqual({ allowed: false, retryAfter: 40 })
+    expect(rl.take('b').allowed).toBe(true)
+    t = 60_000
+    expect(rl.take('a').allowed).toBe(true)
+    expect(rl.take('a').allowed).toBe(false)
+  })
+
+  it('forgets idle keys, and turns new ones away rather than grow without end', () => {
+    let t = 0
+    const rl = createWindowLimiter({ limit: 1, windowMs: 1000, maxKeys: 2, now: () => t })
+    rl.take('a')
+    rl.take('b')
+    expect(rl.take('c').allowed).toBe(false)
+    expect(rl.size()).toBe(2)
+    t = 1000
+    expect(rl.take('c').allowed).toBe(true)
+    expect(rl.size()).toBe(1)
   })
 })

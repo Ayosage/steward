@@ -60,3 +60,30 @@ export async function leaderboard(db: Db, guildId: string, gameSlug: string, lim
     winRate: r.games > 0 ? r.wins / r.games : 0,
   }))
 }
+
+/** For the hub: winners only, under the name they last played with. Same order as the leaderboard. */
+export async function topWinners(
+  db: Db,
+  guildId: string,
+  gameSlug: string,
+  limit: number,
+): Promise<{ name: string; wins: number }[]> {
+  const latestName = sql<string | null>`(array_agg(${seats.displayName} order by ${seats.id} desc) filter (where ${seats.displayName} is not null))[1]`
+  const rows = await db
+    .select({ name: latestName, wins: winsExpr })
+    .from(seats)
+    .innerJoin(matches, eq(seats.matchId, matches.id))
+    .where(
+      and(
+        eq(matches.guildId, guildId),
+        eq(matches.status, 'completed'),
+        eq(matches.gameSlug, gameSlug),
+        isNotNull(seats.discordUserId),
+      ),
+    )
+    .groupBy(seats.discordUserId)
+    .having(sql`count(*) filter (where ${seats.winner}) > 0`)
+    .orderBy(desc(winsExpr), sql`count(*)`)
+    .limit(limit)
+  return rows.map((r) => ({ name: r.name || 'Player', wins: r.wins }))
+}

@@ -47,10 +47,11 @@ describe('end to end', () => {
     const join = {
       customId: `join:${match!.id}`,
       user: { id: 'u2', displayName: 'Alice' },
-      reply: vi.fn(async (_opts: { content: string }) => undefined),
+      deferReply: vi.fn(async () => undefined),
+      editReply: vi.fn(async (_opts: { content: string }) => undefined),
     }
-    await handleJoinButton(join as never, db)
-    const link = join.reply.mock.calls[0]![0].content
+    await handleJoinButton(join as never, db, async () => ({ kind: 'unreachable' }))
+    const link = join.editReply.mock.calls[0]![0].content
     const seatToken = /seat=(st_[A-Za-z0-9_-]+)/.exec(link)![1]!
 
     // 3. The game reports the result to the webhook Steward handed it
