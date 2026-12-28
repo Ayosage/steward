@@ -46,7 +46,7 @@ describe('hub view: open matches', () => {
     const { state } = setup(await testDb())
     expect(await state.view(ANA)).toEqual({
       server: 'Game Night', you: 'Ana',
-      games: [{ slug: 'catan', up: true, matches: [], wins: [] }, { slug: 'wordy', up: true, matches: [], wins: [] }],
+      games: [{ slug: 'catan', up: true, matches: [], wins: [] }, { slug: 'wordy', up: true, matches: [], wins: [] }, { slug: 'tak', up: true, matches: [], wins: [] }],
     })
   })
 
@@ -192,7 +192,7 @@ describe('hub view: staying current', () => {
     const { state } = setup(db)
     await expect(state.view(ANA)).rejects.toThrow('connection terminated')
     fail = false
-    expect((await state.view(ANA)).games).toHaveLength(2)
+    expect((await state.view(ANA)).games).toHaveLength(3)
   })
 })
 
@@ -201,13 +201,13 @@ describe('hub view: a game that is down', () => {
     const { state, health, clock } = setup(await testDb())
     health.mockImplementation(async (g) => g.slug !== 'catan')
     const up = async () => (await state.view(ANA)).games.map((g) => [g.slug, g.up])
-    expect(await up()).toEqual([['catan', false], ['wordy', true]])
+    expect(await up()).toEqual([['catan', false], ['wordy', true], ['tak', true]])
     clock.now += 29_000
     await up()
-    expect(health).toHaveBeenCalledTimes(2)
+    expect(health).toHaveBeenCalledTimes(3)
     health.mockResolvedValue(true)
     clock.now += 2_000
-    expect(await up()).toEqual([['catan', true], ['wordy', true]])
+    expect(await up()).toEqual([['catan', true], ['wordy', true], ['tak', true]])
   })
 
   it('stays up when one of its rooms will not answer, and leaves that room out', async () => {

@@ -59,7 +59,7 @@ export async function runPlay(
   }
   await interaction.reply({ embeds: [matchEmbed(game, launched.match)], components: [joinRow(launched.match.id)] })
   await interaction.followUp({
-    content: `You are the host. Open your seat link to set up the table and start the match:\n${launched.personalUrl}`,
+    content: `${game.minPlayers === game.maxPlayers ? 'Open your seat link to sit down. The match starts when everyone has' : 'You are the host. Open your seat link to set up the table and start the match'}:\n${launched.personalUrl}`,
     flags: MessageFlags.Ephemeral,
   })
 }

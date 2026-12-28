@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { matches, seats } from '../src/db/schema.js'
 import { catanCommand } from '../src/commands/catan.js'
+import { takCommand } from '../src/commands/tak.js'
 import { wordyCommand } from '../src/commands/wordy.js'
 import { playCommand, type PlayDeps } from '../src/commands/play.js'
 import { GameLaunchError } from '../src/game-client.js'
@@ -100,5 +101,14 @@ describe('/wordy alias', () => {
     await wordyCommand.execute(i as never, deps(db))
     const [match] = await db.select().from(matches)
     expect(match).toMatchObject({ gameSlug: 'wordy', players: 4, bots: 0 })
+  })
+})
+
+describe('/tak alias', () => {
+  it('launches a table for two', async () => {
+    const db = await testDb()
+    await takCommand.execute(fakeInteraction({}) as never, deps(db))
+    const [match] = await db.select().from(matches)
+    expect(match).toMatchObject({ gameSlug: 'tak', players: 2, bots: 0 })
   })
 })

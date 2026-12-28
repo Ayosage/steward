@@ -31,6 +31,16 @@ export const games: readonly GameDef[] = [
     maxBots: 0,
     defaultPlayers: 4,
   },
+  {
+    slug: 'tak',
+    name: 'Tak',
+    launchUrl: process.env.TAK_API_URL ?? 'http://localhost:8800',
+    tokenEnvVar: 'TAK_LAUNCH_TOKEN',
+    minPlayers: 2,
+    maxPlayers: 2,
+    maxBots: 0,
+    defaultPlayers: 2,
+  },
 ]
 
 export function getGame(slug: string): GameDef | undefined {

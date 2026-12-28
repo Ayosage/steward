@@ -12,6 +12,7 @@ import { leaderboardCommand } from './leaderboard.js'
 import { playCommand } from './play.js'
 import { rolesCommand } from './roles.js'
 import { statsCommand } from './stats.js'
+import { takCommand } from './tak.js'
 import { wordyCommand } from './wordy.js'
 
 export interface Command {
@@ -26,6 +27,7 @@ export const commands: ReadonlyMap<string, Command> = new Map<string, Command>(
     playCommand,
     catanCommand,
     wordyCommand,
+    takCommand,
     gamesCommand,
     statsCommand,
     leaderboardCommand,

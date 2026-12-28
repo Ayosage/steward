@@ -5,7 +5,7 @@ import type { GameDef } from './games.js'
 export function matchEmbed(game: GameDef, match: MatchRow): EmbedBuilder {
   const embed = new EmbedBuilder()
     .setTitle(`${game.name} match ready`)
-    .setDescription('Click **Join** for your personal seat link. The host sets the table size and starts the match in the browser.')
+    .setDescription(`Click **Join** for your personal seat link. ${game.minPlayers === game.maxPlayers ? 'The match starts when everyone has sat down.' : 'The host sets the table size and starts the match in the browser.'}`)
     .addFields(
       { name: 'Room code', value: `\`${match.code}\``, inline: true },
       { name: 'Seats', value: `${match.players} (${match.bots} bot${match.bots === 1 ? '' : 's'})`, inline: true },

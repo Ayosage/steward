@@ -26,6 +26,11 @@ describe('matchEmbed / joinRow', () => {
     expect(flat).toContain('<t:')
   })
 
+  it('says how the match starts, which differs for a game with a fixed table', () => {
+    expect(matchEmbed(getGame('catan')!, MATCH).toJSON().description).toContain('The host sets the table size')
+    expect(matchEmbed(getGame('tak')!, { ...MATCH, players: 2, bots: 0 }).toJSON().description).toBe('Click **Join** for your personal seat link. The match starts when everyone has sat down.')
+  })
+
   it('joinRow carries the match id in the customId', () => {
     const json = joinRow(7).toJSON()
     expect(JSON.stringify(json)).toContain('"custom_id":"join:7"')
