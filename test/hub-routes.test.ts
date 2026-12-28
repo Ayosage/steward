@@ -61,7 +61,7 @@ describe('GET /hub', () => {
     const { call } = await setup()
     const res = await call('GET', '/hub', { as: ANA })
     expect(res.status).toBe(200)
-    expect(res.body).toMatchObject({ server: 'Game Night', you: 'Ana', games: [{ slug: 'catan' }, { slug: 'wordy' }] })
+    expect(res.body).toMatchObject({ server: 'Game Night', you: 'Ana', games: [{ slug: 'catan' }, { slug: 'wordy' }, { slug: 'tak' }] })
     expect(res.headers.get('cache-control')).toBe('no-store')
   })
 

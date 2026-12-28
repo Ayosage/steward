@@ -15,6 +15,14 @@ describe('game registry', () => {
     expect(validateLaunch(getGame('wordy')!, 4, 1)).toBe('bots must be 0..0')
   })
 
+  it('lists tak as a table for exactly two people', () => {
+    const tak = getGame('tak')!
+    expect(tak).toMatchObject({ minPlayers: 2, maxPlayers: 2, maxBots: 0, defaultPlayers: 2, tokenEnvVar: 'TAK_LAUNCH_TOKEN' })
+    expect(validateLaunch(tak, 2, 0)).toBeNull()
+    expect(validateLaunch(tak, 3, 0)).toMatch(/players must be 2\.\.2/)
+    expect(validateLaunch(tak, 2, 1)).toBe('bots must be 0..0')
+  })
+
   it('validates player and bot bounds', () => {
     const catan = getGame('catan')!
     expect(validateLaunch(catan, 4, 0)).toBeNull()
