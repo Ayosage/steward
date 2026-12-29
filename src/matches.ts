@@ -95,8 +95,6 @@ export function isExpired(match: Pick<MatchRow, 'status' | 'expiresAt'>, now: Da
 
 /** How long a seat is kept for somebody who has asked for it and not arrived. */
 export const ARRIVE_MS = 5 * 60_000
-/** The game keeps the host's own chair this long. */
-const HOST_ARRIVE_MS = 30 * 60_000
 
 export interface Held {
   /** Asked for a seat moments ago; the game has not seen them yet. */
@@ -107,8 +105,8 @@ export interface Held {
 }
 
 /** Who really has a seat at a waiting table. A saved seat alone does not: people leave, are removed, or never turn up. */
-export function heldSeats(match: Pick<MatchRow, 'createdByDiscordId'>, saved: SeatRow[], live: LiveTable, now: Date): Held {
-  const waited = (s: SeatRow) => now.getTime() - s.askedAt.getTime() < (s.discordUserId === match.createdByDiscordId ? HOST_ARRIVE_MS : ARRIVE_MS)
+export function heldSeats(saved: SeatRow[], live: LiveTable, now: Date): Held {
+  const waited = (s: SeatRow) => now.getTime() - s.askedAt.getTime() < ARRIVE_MS
   if (live.tokens) {
     const seated = new Set(live.tokens)
     const coming = saved.filter((s) => !seated.has(s.seatToken) && waited(s))
@@ -177,7 +175,7 @@ export async function mintSeat(
     if (live && live.phase !== 'waiting') throw new MatchStartedError('match has already started')
     const taken = await tx.select().from(seats).where(eq(seats.matchId, match.id))
     const capacity = live?.capacity ?? match.players - match.bots
-    if ((live ? heldSeats(match, taken, live, now).taken : taken.length) >= capacity) throw new MatchFullError('all seats are taken')
+    if ((live ? heldSeats(taken, live, now).taken : taken.length) >= capacity) throw new MatchFullError('all seats are taken')
     const [seat] = await tx
       .insert(seats)
       .values({

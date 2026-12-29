@@ -74,4 +74,4 @@ anonymous players left out, `[]` when there are none. A token is as good as
 the seat itself, so it must appear only in an answer to that bearer token, never
 in a public answer or in what players are sent. With it, Steward frees a seat
 as soon as its owner leaves. Without it, Steward goes by names, and keeps a
-seat nobody has claimed for five minutes (the host's for thirty).
+seat nobody has claimed for five minutes.

@@ -165,11 +165,12 @@ describe('mintSeat with the live table', () => {
     expect((await mintSeat(db, m, user(3), at(12), table)).reused).toBe(false)
   })
 
-  it("keeps the host's chair for half an hour", async () => {
+  it('gives the host no longer than anyone else to arrive', async () => {
     const db = await testDb()
     const m = await seedMatch(db, { players: 2, bots: 0, createdByDiscordId: 'u1' })
     await mintSeat(db, m, user(1), NOW, live({ capacity: 2, tokens: [] }))
-    const later = new Date(NOW.getTime() + 20 * 60_000)
-    await expect(mintSeat(db, m, user(3), later, live({ capacity: 2, humans: 1, names: ['P2'], tokens: [] }))).rejects.toThrow(MatchFullError)
+    const table = live({ capacity: 2, humans: 1, names: ['P2'], tokens: [] })
+    await expect(mintSeat(db, m, user(3), new Date(NOW.getTime() + 4 * 60_000), table)).rejects.toThrow(MatchFullError)
+    expect((await mintSeat(db, m, user(3), new Date(NOW.getTime() + 6 * 60_000), table)).reused).toBe(false)
   })
 })

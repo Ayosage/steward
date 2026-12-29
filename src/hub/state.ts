@@ -220,7 +220,7 @@ export function createHubState(deps: HubStateDeps): HubState {
 function describe({ match, seats: saved }: OpenRow, table: LiveTable, viewer: HubIdentity, now: Date): HubMatch | null {
   if (table.phase !== 'waiting') return null
   // Someone who asked for a seat but has not opened the game yet is known only to Steward.
-  const { coming, taken, has } = heldSeats(match, saved, table, now)
+  const { coming, taken, has } = heldSeats(saved, table, now)
   const free = Math.max(0, table.capacity - taken)
   const mine = has(viewer.userId)
   if (free === 0 && !mine) return null
