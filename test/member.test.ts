@@ -49,12 +49,18 @@ function client(allowed: bigint[], over: Record<string, unknown> = {}, fetchMemb
 }
 
 describe('askDiscord', () => {
-  it('knows a member, someone who left, a server Steward left, and a failure', async () => {
+  it('knows a member, someone who left, and a failure', async () => {
     expect(await askDiscord(client([]))('g', 'u')).toBe(true)
-    expect(await askDiscord(client([]))('other', 'u')).toBe(false)
     const failing = (code: number) => client([], {}, async () => { throw Object.assign(new Error('x'), { code }) })
     expect(await askDiscord(failing(10007))('g', 'u')).toBe(false)
     await expect(askDiscord(failing(500))('g', 'u')).rejects.toThrow()
+  })
+})
+
+describe('a server with the commands but not the bot', () => {
+  it('takes the signed link at its word, and posts nowhere', async () => {
+    expect(await askDiscord(client([]))('other', 'u')).toBe(true)
+    expect(await channelFor(client([V, S], { guildId: 'other' }), 'c', 'other', 'u')).toBeNull()
   })
 })
 
