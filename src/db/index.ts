@@ -1,5 +1,6 @@
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres'
 import pg from 'pg'
+import { explain } from '../log.js'
 import * as schema from './schema.js'
 
 export type Db = NodePgDatabase<typeof schema>
@@ -38,7 +39,9 @@ export interface DbHandle {
 }
 
 export function createDb(connectionString: string): DbHandle {
-  const pool = new pg.Pool({ connectionString })
+  const pool = new pg.Pool({ connectionString, connectionTimeoutMillis: 10_000 })
+  // Neon drops idle connections when it sleeps. Unheard, that error would end the whole process.
+  pool.on('error', (e) => console.warn('[db] an idle connection was lost:', explain(e)))
   const status = trackQueries(pool)
   return { db: drizzle(pool, { schema }), status }
 }

@@ -10,6 +10,7 @@ import { MatchClosedError, MatchFullError, MatchStartedError, mintSeat, type Lau
 import { createWindowLimiter } from '../rate-limit.js'
 import type { HubState } from './state.js'
 import { verifyHubToken, type HubIdentity } from './token.js'
+import { explain } from '../log.js'
 
 export interface HubDeps {
   db: Db
@@ -20,6 +21,8 @@ export interface HubDeps {
   publicBaseUrl: string
   launch: (args: LaunchMatchArgs) => Promise<LaunchedMatch>
   live: (game: GameDef, code: string) => Promise<LiveResult>
+  /** Still in the server the link was made in? A link outlives a kick or a ban by up to a week. Throws when nobody can say. */
+  member: (guildId: string, userId: string) => Promise<boolean>
   /** Best effort. A channel Steward cannot post in never costs anyone their match. */
   announce: (match: MatchRow) => Promise<void>
   /** The limits' clock, for tests. */
@@ -49,7 +52,7 @@ export function createHubHandler(deps: HubDeps): (req: IncomingMessage, res: Ser
   /** Start requests under way, so ten fast clicks share one launch. */
   const starting = new Map<string, Promise<Reply>>()
 
-  /** Cheapest check first: the address, then the signature, then the person, and only then any real work. */
+  /** Cheapest check first: the address, then the signature, then the person, then whether they are still in the server, and only then any real work. */
   async function answer(req: IncomingMessage): Promise<Reply> {
     if (req.method === 'OPTIONS') return { status: 204 }
     const address = perAddress.take(clientKey(req))
@@ -62,6 +65,8 @@ export function createHubHandler(deps: HubDeps): (req: IncomingMessage, res: Ser
     if (!token.ok) return fail(401, token.reason)
     const person = perPerson.take(token.id.userId)
     if (!person.allowed) return slowDown(person.retryAfter)
+
+    if (!(await deps.member(token.id.guildId, token.id.userId))) return fail(401, 'invalid')
 
     const path = (req.url ?? '').split('?')[0]!
     if (req.method === 'GET' && path === '/hub') return { status: 200, body: await deps.state.view(token.id) }
@@ -93,7 +98,7 @@ export function createHubHandler(deps: HubDeps): (req: IncomingMessage, res: Ser
     const hosted = await deps.state.hosted(id, game.slug)
     if (hosted) {
       try {
-        return { status: 200, body: { url: (await mintSeat(deps.db, hosted, host)).personalUrl } }
+        return { status: 200, body: { url: (await mintSeat(deps.db, hosted.match, host, new Date(), hosted.table)).personalUrl } }
       } catch (e) {
         // It finished in the moment since we asked: carry on and open a new one.
         if (!(e instanceof MatchClosedError)) throw e
@@ -112,7 +117,7 @@ export function createHubHandler(deps: HubDeps): (req: IncomingMessage, res: Ser
         host,
         publicBaseUrl: deps.publicBaseUrl,
       })
-      deps.announce(match).catch((e) => console.error(`[hub] could not announce match ${match.id}:`, e))
+      deps.announce(match).catch((e) => console.error(`[hub] could not announce match ${match.id}:`, explain(e)))
       return { status: 201, body: { url: personalUrl } }
     } catch (e) {
       if (!(e instanceof GameLaunchError)) throw e
@@ -146,7 +151,7 @@ export function createHubHandler(deps: HubDeps): (req: IncomingMessage, res: Ser
 
   return async (req, res) => {
     const reply = await answer(req).catch((e): Reply => {
-      console.error('[hub] handler crashed:', e)
+      console.error('[hub] handler crashed:', explain(e))
       return fail(500, 'internal')
     })
     const headers: Record<string, string> = {

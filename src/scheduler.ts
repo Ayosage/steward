@@ -1,25 +1,21 @@
-import { and, asc, eq, lt, lte } from 'drizzle-orm'
+import { and, asc, eq, inArray, lt, lte } from 'drizzle-orm'
 import type { Db } from './db/index.js'
 import { gameRoles, matches, scheduledAnnouncements } from './db/schema.js'
+import { explain } from './log.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
 /**
- * Pending past expiry → expired (nobody joined). Active >24h past expiry → expired
- * (game died without a callback; a late `completed` webhook still wins — see results.ts).
+ * A day past expiry → expired. The day covers rooms the game kept open for longer than
+ * they were launched for, and games that died without a callback (a late `completed` webhook still wins — see results.ts).
  */
 export async function sweepExpiredMatches(db: Db, now: Date = new Date()): Promise<number> {
-  const pending = await db
-    .update(matches)
-    .set({ status: 'expired' })
-    .where(and(eq(matches.status, 'pending'), lt(matches.expiresAt, now)))
-    .returning({ id: matches.id })
   const stale = await db
     .update(matches)
     .set({ status: 'expired' })
-    .where(and(eq(matches.status, 'active'), lt(matches.expiresAt, new Date(now.getTime() - DAY_MS))))
+    .where(and(inArray(matches.status, ['pending', 'active']), lt(matches.expiresAt, new Date(now.getTime() - DAY_MS))))
     .returning({ id: matches.id })
-  return pending.length + stale.length
+  return stale.length
 }
 
 export interface AnnounceDeps {
@@ -48,7 +44,7 @@ export async function fireDueAnnouncements(deps: AnnounceDeps): Promise<number> 
       await deps.post(a.channelId, content)
       fired++
     } catch (e) {
-      console.error(`[gamenight] announcement ${a.id} failed:`, e)
+      console.error(`[gamenight] announcement ${a.id} failed:`, explain(e))
     } finally {
       // Advance even on failure so one bad row can't spam every sweep.
       const next = new Date(a.nextRunAt.getTime())
@@ -131,7 +127,7 @@ export function startScheduler(deps: AnnounceDeps, opts: SchedulerOptions = {}):
         await fireDueAnnouncements(deps)
         arm(await nextDelay())
       } catch (e) {
-        console.error('[scheduler] tick failed, retrying:', e)
+        console.error('[scheduler] tick failed, retrying:', explain(e))
         arm(retryMs)
       } finally {
         running = false

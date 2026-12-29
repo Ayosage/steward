@@ -82,14 +82,50 @@ export function personalJoinUrl(joinUrl: string, seatToken: string, name?: strin
   return u.toString()
 }
 
+const EXTEND_MS = 30 * 60_000
 export const ACTIVE_GRACE_MS = 24 * 60 * 60 * 1000
 
-/** Same rule the sweep applies: pending dies at expiry, active gets 24h for a late webhook. */
+/** With no word from the game: pending dies at expiry, active gets 24h for a late webhook. A game that says the room is waiting overrules this. */
 export function isExpired(match: Pick<MatchRow, 'status' | 'expiresAt'>, now: Date): boolean {
   if (!match.expiresAt) return false
   if (match.status === 'pending') return match.expiresAt.getTime() < now.getTime()
   if (match.status === 'active') return match.expiresAt.getTime() + ACTIVE_GRACE_MS < now.getTime()
   return false
+}
+
+/** How long a seat is kept for somebody who has asked for it and not arrived. */
+export const ARRIVE_MS = 5 * 60_000
+
+export interface Held {
+  /** Asked for a seat moments ago; the game has not seen them yet. */
+  coming: SeatRow[]
+  /** Seats spoken for, by the game's count and ours. */
+  taken: number
+  has: (discordUserId: string) => boolean
+}
+
+/** Who really has a seat at a waiting table. A saved seat alone does not: people leave, are removed, or never turn up. */
+export function heldSeats(saved: SeatRow[], live: LiveTable, now: Date): Held {
+  const waited = (s: SeatRow) => now.getTime() - s.askedAt.getTime() < ARRIVE_MS
+  if (live.tokens) {
+    const seated = new Set(live.tokens)
+    const coming = saved.filter((s) => !seated.has(s.seatToken) && waited(s))
+    const held = new Set([...saved.filter((s) => seated.has(s.seatToken)), ...coming].map((s) => s.discordUserId))
+    return { coming, taken: live.humans + coming.length, has: (id) => held.has(id) }
+  }
+  // An older game gives only names, and a name can be changed at the table: a saved seat then stays "yours".
+  const unmatched = live.names.map((name) => name || 'Player')
+  const missing = saved.filter((s) => {
+    const at = unmatched.indexOf(tableName(s.displayName ?? '') || 'Player')
+    if (at !== -1) unmatched.splice(at, 1)
+    return at === -1
+  })
+  const coming = missing.filter(waited)
+  return {
+    coming,
+    taken: Math.max(saved.length - missing.length + coming.length, live.humans),
+    has: (id) => saved.some((s) => s.discordUserId === id),
+  }
 }
 
 export interface MintedSeat {
@@ -112,23 +148,34 @@ export async function mintSeat(
 ): Promise<MintedSeat> {
   // Row-lock the match so concurrent Join clicks serialize; the partial unique
   // index on (match_id, discord_user_id) backstops the reuse check.
+  let changed = false
   const minted = await db.transaction(async (tx) => {
     // Judge the row as it is now: a result can land while the caller was asking the game.
     const [match] = await tx.select().from(matches).where(eq(matches.id, known.id)).for('update')
     if (match?.status !== 'pending' && match?.status !== 'active') throw new MatchClosedError('match is closed')
     // Expiry is judged here, not left to the sweep: the sweep now runs only when the
     // scheduler wakes, so a row can sit past its expiry for hours with status unchanged.
-    if (isExpired(match, now)) throw new MatchClosedError('match is closed')
+    const waiting = live?.phase === 'waiting'
+    if (!waiting && isExpired(match, now)) throw new MatchClosedError('match is closed')
+    // The game still has the room open, so the match lives on past the half hour it was launched with.
+    if (waiting && match.expiresAt && match.expiresAt.getTime() - now.getTime() < EXTEND_MS / 3)
+      await tx.update(matches).set({ expiresAt: new Date(now.getTime() + EXTEND_MS) }).where(eq(matches.id, match.id))
     const [existing] = await tx
       .select()
       .from(seats)
       .where(and(eq(seats.matchId, match.id), eq(seats.discordUserId, user.id)))
-    if (existing) return { seat: existing, personalUrl: personalJoinUrl(match.joinUrl, existing.seatToken, user.displayName), reused: true }
+    if (existing) {
+      if (waiting && now.getTime() - existing.askedAt.getTime() >= ARRIVE_MS) {
+        await tx.update(seats).set({ askedAt: now }).where(eq(seats.id, existing.id))
+        changed = true
+      }
+      return { seat: existing, personalUrl: personalJoinUrl(match.joinUrl, existing.seatToken, user.displayName), reused: true }
+    }
     if (live?.phase === 'ended') throw new MatchClosedError('match is over')
     if (live && live.phase !== 'waiting') throw new MatchStartedError('match has already started')
     const taken = await tx.select().from(seats).where(eq(seats.matchId, match.id))
     const capacity = live?.capacity ?? match.players - match.bots
-    if (Math.max(taken.length, live?.humans ?? 0) >= capacity) throw new MatchFullError('all seats are taken')
+    if ((live ? heldSeats(taken, live, now).taken : taken.length) >= capacity) throw new MatchFullError('all seats are taken')
     const [seat] = await tx
       .insert(seats)
       .values({
@@ -136,11 +183,12 @@ export async function mintSeat(
         seatToken: newToken('st'),
         discordUserId: user.id,
         displayName: user.displayName,
+        askedAt: now,
       })
       .returning()
     if (match.status === 'pending') await tx.update(matches).set({ status: 'active' }).where(eq(matches.id, match.id))
     return { seat: seat!, personalUrl: personalJoinUrl(match.joinUrl, seat!.seatToken, user.displayName), reused: false }
   })
-  if (!minted.reused) guildChanged(known.guildId)
+  if (!minted.reused || changed) guildChanged(known.guildId)
   return minted
 }

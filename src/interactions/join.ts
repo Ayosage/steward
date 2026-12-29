@@ -5,6 +5,7 @@ import { matches } from '../db/schema.js'
 import { fetchLiveTable, type LiveResult } from '../game-client.js'
 import { getGame, type GameDef } from '../games.js'
 import { MatchClosedError, MatchFullError, MatchStartedError, mintSeat } from '../matches.js'
+import { explain } from '../log.js'
 
 export function isJoinButton(customId: string): boolean {
   return customId.startsWith('join:')
@@ -40,6 +41,6 @@ function refusal(e: unknown): string {
   if (e instanceof MatchClosedError) return 'This match is closed.'
   if (e instanceof MatchFullError) return 'All seats are taken.'
   if (e instanceof MatchStartedError) return 'That match has already started.'
-  console.error('[join] could not mint a seat:', e)
+  console.error('[join] could not mint a seat:', explain(e))
   return 'Could not mint your seat link. Press Join again.'
 }

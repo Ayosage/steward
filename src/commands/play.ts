@@ -9,6 +9,7 @@ import { joinRow, matchEmbed } from '../embeds.js'
 import { GameLaunchError } from '../game-client.js'
 import { games, getGame } from '../games.js'
 import { launchMatch, type LaunchMatchArgs, type LaunchedMatch } from '../matches.js'
+import { explain } from '../log.js'
 
 export interface PlayDeps {
   db: Db
@@ -40,6 +41,8 @@ export async function runPlay(
     await interaction.reply({ content: 'This command only works in a server channel.', flags: MessageFlags.Ephemeral })
     return
   }
+  // Discord drops a command left unanswered for 3 seconds, and a game waking up can take 5.
+  await interaction.deferReply()
   let launched: LaunchedMatch
   try {
     launched = await deps.launch({
@@ -53,13 +56,16 @@ export async function runPlay(
       publicBaseUrl: deps.publicBaseUrl,
     })
   } catch (e) {
+    if (!(e instanceof GameLaunchError)) console.error('[play] could not launch:', explain(e))
     const detail = e instanceof GameLaunchError ? e.message : 'unexpected error'
-    await interaction.reply({ content: `Could not launch the match: ${detail}`, flags: MessageFlags.Ephemeral })
+    // the first answer is public, and only the person who asked needs to hear this
+    await interaction.deleteReply().catch(() => undefined)
+    await interaction.followUp({ content: `Could not launch the match: ${detail}`, flags: MessageFlags.Ephemeral })
     return
   }
-  await interaction.reply({ embeds: [matchEmbed(game, launched.match)], components: [joinRow(launched.match.id)] })
+  await interaction.editReply({ embeds: [matchEmbed(game, launched.match)], components: [joinRow(launched.match.id)] })
   await interaction.followUp({
-    content: `${game.minPlayers === game.maxPlayers ? 'Open your seat link to sit down. The match starts when everyone has' : 'You are the host. Open your seat link to set up the table and start the match'}:\n${launched.personalUrl}`,
+    content: `${game.minPlayers === game.maxPlayers ? 'Open your seat link to sit down. The match starts once everyone is in and ready' : 'You are the host. Open your seat link to set up the table and start the match'}:\n${launched.personalUrl}`,
     flags: MessageFlags.Ephemeral,
   })
 }

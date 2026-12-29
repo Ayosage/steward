@@ -69,7 +69,7 @@ describe('hub view: open matches', () => {
     const db = await testDb()
     const a = await add(db), b = await add(db), c = await add(db)
     await add(db, { status: 'completed' })
-    await add(db, { expiresAt: new Date(Date.now() - 1000) })
+    await add(db, { expiresAt: new Date(Date.now() - 25 * 3600_000) })
     const { catan, live } = setup(db, {
       [a.code]: waiting({ phase: 'playing' }), [b.code]: waiting({ phase: 'ended' }), [c.code]: { kind: 'gone' },
     })
@@ -120,15 +120,18 @@ describe('hub view: cost', () => {
     expect(calls).toHaveLength(loaded)
   })
 
-  it('never asks again about a match that has begun or gone', async () => {
+  it('never asks again about a match that is gone, and asks less about one under way', async () => {
     const db = await testDb()
     const a = await add(db), b = await add(db)
     const { state, live, clock } = setup(db, { [a.code]: waiting({ phase: 'playing' }), [b.code]: { kind: 'gone' } })
     await state.view(ANA)
-    clock.now += 60_000
+    clock.now += 20_000
     guildChanged('g1')
     await state.view(ANA)
     expect(live).toHaveBeenCalledTimes(2)
+    clock.now += 20_000
+    await state.view(ANA)
+    expect(live.mock.calls.map((c) => c[1]).sort()).toEqual([a.code, a.code, b.code].sort())
   })
 
   it('looks at the 30 newest matches and no more', async () => {
@@ -146,7 +149,7 @@ describe('hub view: staying current', () => {
     const db = await testDb()
     const { catan } = setup(db)
     expect((await catan()).matches).toHaveLength(0)
-    const { match } = await launchMatch({
+    const { match, hostSeat } = await launchMatch({
       db, game: getGame('catan')!, players: 4, bots: 0, guildId: 'g1', channelId: 'c1',
       host: { id: 'ana', displayName: 'Ana' }, publicBaseUrl: 'http://s.example',
       createMatch: async () => ({ code: 'NEWW', joinUrl: 'http://play.example/?join=NEWW', expiresAt: new Date(Date.now() + 1800_000).toISOString() }),
@@ -154,7 +157,7 @@ describe('hub view: staying current', () => {
     expect((await catan()).matches[0]).toMatchObject({ free: 3 })
     const { seat } = await mintSeat(db, match, { id: 'lou', displayName: 'Lou' })
     expect((await catan(LOU)).matches[0]).toMatchObject({ free: 2, mine: true, names: ['Ana', 'Lou'] })
-    await processResult(db, match.callbackToken, { code: 'NEWW', status: 'completed', seats: [{ seatToken: seat.seatToken, winner: true }] })
+    await processResult(db, match.callbackToken, { code: 'NEWW', status: 'completed', seats: [{ seatToken: seat.seatToken, placement: 1, winner: true }, { seatToken: hostSeat.seatToken, placement: 2 }] })
     expect(await catan()).toMatchObject({ matches: [], wins: [{ name: 'Lou', wins: 1 }] })
   })
 
@@ -269,12 +272,64 @@ describe('hub view: memory', () => {
   })
 })
 
+describe('hub view: seats and time', () => {
+  const MIN = 60_000
+
+  it('gives back the seat of someone who never arrived, after five minutes', async () => {
+    const db = await testDb()
+    const m = await add(db, {}, [['ana', 'Ana'], ['kit', 'Kit']])
+    const { catan, clock } = setup(db, { [m.code]: waiting() })
+    expect((await catan(LOU)).matches[0]).toMatchObject({ free: 2, names: ['Ana', 'Kit'] })
+    clock.now += 6 * MIN
+    expect((await catan(LOU)).matches[0]).toMatchObject({ free: 3, names: ['Ana'] })
+  })
+
+  it('trusts the seats the game names over the names at the table', async () => {
+    const db = await testDb()
+    const m = await add(db, {}, [['ana', 'Ana'], ['kit', 'Kit'], ['lou', 'Lou']])
+    const token = (id: string) => `st_${n}_${id}`
+    const { catan, clock } = setup(db, { [m.code]: waiting({ capacity: 2, humans: 2, names: ['Queen Ana', 'Lou'], tokens: [token('ana'), token('lou')] }) })
+    clock.now += 6 * MIN
+    expect((await catan(LOU)).matches[0]).toMatchObject({ free: 0, mine: true, names: ['Queen Ana', 'Lou'] })
+    expect((await catan({ ...ANA, userId: 'kit' })).matches).toEqual([])
+  })
+
+  it('keeps listing a room that is still waiting after its half hour', async () => {
+    const db = await testDb()
+    const m = await add(db)
+    const { catan, clock } = setup(db)
+    clock.now += 45 * MIN
+    expect((await catan(LOU)).matches.map((x) => x.id)).toEqual([m.id])
+  })
+
+  it('lists a room again when it goes back to waiting', async () => {
+    const db = await testDb()
+    const m = await add(db)
+    const { catan, clock, answers } = setup(db, { [m.code]: waiting({ phase: 'playing' }) })
+    expect((await catan(LOU)).matches).toEqual([])
+    answers[m.code] = waiting()
+    clock.now += 31_000
+    expect((await catan(LOU)).matches).toHaveLength(1)
+  })
+
+  it('does not let rooms that are gone crowd out the ones that are not', async () => {
+    const db = await testDb()
+    const keep = await add(db)
+    const gone: Record<string, LiveResult> = {}
+    for (let i = 0; i < 30; i++) gone[(await add(db)).code] = { kind: 'gone' }
+    const { catan } = setup(db, gone)
+    expect((await catan(LOU)).matches).toEqual([])
+    guildChanged('g1')
+    expect((await catan(LOU)).matches.map((x) => x.id)).toEqual([keep.id])
+  })
+})
+
 describe('hosted', () => {
   it('finds the waiting match this person already hosts, for that game only', async () => {
     const db = await testDb()
     const m = await add(db)
     const { state } = setup(db)
-    expect((await state.hosted(ANA, 'catan'))?.id).toBe(m.id)
+    expect((await state.hosted(ANA, 'catan'))?.match.id).toBe(m.id)
     expect(await state.hosted(ANA, 'wordy')).toBeNull()
     expect(await state.hosted(LOU, 'catan')).toBeNull()
     expect(await state.hosted({ ...ANA, guildId: 'g2' }, 'catan')).toBeNull()

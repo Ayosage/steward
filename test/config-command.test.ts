@@ -10,7 +10,8 @@ function fakeInteraction(channelId: string) {
       getSubcommand: () => 'match-log',
       getChannel: (_name: string, _required: boolean) => ({ id: channelId, toString: () => `<#${channelId}>` }),
     },
-    reply: vi.fn(async () => undefined),
+    deferReply: vi.fn(async () => undefined),
+    editReply: vi.fn(async () => undefined),
   }
 }
 

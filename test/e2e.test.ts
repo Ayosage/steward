@@ -33,7 +33,8 @@ describe('end to end', () => {
       guildId: 'g1',
       channelId: 'c1',
       user: { id: 'u1', displayName: 'Ayo' },
-      reply: vi.fn(async () => ({ id: 'msg1' })),
+      deferReply: vi.fn(async () => undefined),
+      editReply: vi.fn(async () => ({ id: 'msg1' })),
       followUp: vi.fn(async (_opts: { content: string }) => undefined),
     }
     await playCommand.execute(play as never, playDeps)
@@ -41,7 +42,8 @@ describe('end to end', () => {
     expect(match).toBeDefined()
     const hostLink = play.followUp.mock.calls[0]![0].content
     expect(hostLink).toContain('seat=st_')
-    expect(createMatch.mock.calls[0]![1].host?.seatToken).toBe(/seat=(st_[A-Za-z0-9_-]+)/.exec(hostLink)![1])
+    const hostToken = /seat=(st_[A-Za-z0-9_-]+)/.exec(hostLink)![1]!
+    expect(createMatch.mock.calls[0]![1].host?.seatToken).toBe(hostToken)
 
     // 2. Join: Alice clicks the match button and gets a personal seat link
     const join = {
@@ -65,7 +67,7 @@ describe('end to end', () => {
       body: JSON.stringify({
         code: 'ABCD',
         status: 'completed',
-        seats: [{ seatToken, displayName: 'Alice', placement: 1, winner: true, stats: { vp: 10 } }],
+        seats: [{ seatToken, displayName: 'Alice', placement: 1, winner: true, stats: { vp: 10 } }, { seatToken: hostToken, displayName: 'Ayo', placement: 2 }],
       }),
     })
     expect(res.status).toBe(200)

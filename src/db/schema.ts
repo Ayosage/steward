@@ -50,6 +50,8 @@ export const seats = pgTable(
     seatToken: text('seat_token').notNull().unique(),
     discordUserId: text('discord_user_id'), // null = anonymous seat
     displayName: text('display_name'),
+    /** When they last asked for this seat. It is kept a few minutes for them to arrive, then only if the game has them. */
+    askedAt: timestamp('asked_at', { withTimezone: true }).notNull().defaultNow(),
     placement: integer('placement'),
     winner: boolean('winner'),
     stats: jsonb('stats'),

@@ -5,7 +5,15 @@ import { matches, seats, type MatchRow, type SeatRow } from './db/schema.js'
 import { guildChanged } from './guild-changes.js'
 import { newToken } from './tokens.js'
 
-export const resultSchema = z.object({
+/** Postgres cannot store a NUL or half an emoji, and a result it refuses would be sent again for ever. */
+function clean(v: unknown): unknown {
+  if (typeof v === 'string') return v.replace(/\p{Cc}|\p{Cs}/gu, '')
+  if (Array.isArray(v)) return v.map(clean)
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, w]) => [clean(k), clean(w)]))
+  return v
+}
+
+export const resultSchema = z.preprocess(clean, z.object({
   code: z.string().min(1),
   status: z.enum(['completed', 'abandoned']),
   seats: z.array(
@@ -17,7 +25,7 @@ export const resultSchema = z.object({
       stats: z.record(z.string(), z.unknown()).optional(),
     }),
   ),
-})
+}))
 
 export type ResultReport = z.infer<typeof resultSchema>
 
@@ -33,19 +41,21 @@ export async function processResult(db: Db, bearerToken: string, report: ResultR
   const match = candidates.find((m) => m.callbackToken === bearerToken)
   if (!match) return { kind: 'unauthorized' }
 
-  // First transition to a final status wins; guarded update makes replays no-ops.
-  // A late `completed` still wins over `expired` — the game is the source of truth.
-  const [finalized] = await db
-    .update(matches)
-    .set({ status: report.status, finishedAt: new Date() })
-    .where(and(eq(matches.id, match.id), notInArray(matches.status, ['completed', 'abandoned'])))
-    .returning()
-  if (!finalized) return { kind: 'duplicate' }
+  // All or nothing: a match marked complete without its seats would answer every retry
+  // with `duplicate`, and the result would be lost.
+  const saved = await db.transaction(async (tx) => {
+    // First transition to a final status wins; guarded update makes replays no-ops.
+    // A late `completed` still wins over `expired` — the game is the source of truth.
+    const [finalized] = await tx
+      .update(matches)
+      .set({ status: report.status, finishedAt: new Date() })
+      .where(and(eq(matches.id, match.id), notInArray(matches.status, ['completed', 'abandoned'])))
+      .returning()
+    if (!finalized) return null
 
-  try {
     for (const s of report.seats) {
       if (s.seatToken) {
-        const updated = await db
+        const updated = await tx
           .update(seats)
           .set({
             ...(s.displayName !== undefined ? { displayName: s.displayName } : {}),
@@ -58,7 +68,7 @@ export async function processResult(db: Db, bearerToken: string, report: ResultR
         if (updated.length > 0) continue
         // A token Steward never minted for this match: store the seat, but anonymously.
       }
-      await db.insert(seats).values({
+      await tx.insert(seats).values({
         matchId: match.id,
         seatToken: newToken('st'),
         discordUserId: null,
@@ -68,11 +78,9 @@ export async function processResult(db: Db, bearerToken: string, report: ResultR
         stats: s.stats ?? null,
       })
     }
-
-    const allSeats = await db.select().from(seats).where(eq(seats.matchId, match.id))
-    return { kind: 'ok', match: finalized, seats: allSeats }
-  } finally {
-    // even if a seat could not be saved, the match is over and the hub should drop it
-    guildChanged(finalized.guildId)
-  }
+    return { match: finalized, seats: await tx.select().from(seats).where(eq(seats.matchId, match.id)) }
+  })
+  if (!saved) return { kind: 'duplicate' }
+  guildChanged(saved.match.guildId)
+  return { kind: 'ok', ...saved }
 }

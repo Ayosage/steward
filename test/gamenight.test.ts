@@ -12,7 +12,8 @@ function fakeInteraction(sub: string, opts: Record<string, unknown> = {}) {
       getString: (name: string) => (opts[name] as string | undefined) ?? null,
       getInteger: (name: string) => (opts[name] as number | undefined) ?? null,
     },
-    reply: vi.fn(async (_opts: { content: string; flags?: number }) => undefined),
+    deferReply: vi.fn(async (_opts: { flags?: number }) => undefined),
+    editReply: vi.fn(async (_opts: { content: string; flags?: number }) => undefined),
   }
 }
 
@@ -37,7 +38,7 @@ describe('/gamenight', () => {
       .returning()
     const list = fakeInteraction('list')
     await gamenightCommand.execute(list as never, { db })
-    expect(JSON.stringify(list.reply.mock.calls[0]![0])).toContain('Hi')
+    expect(JSON.stringify(list.editReply.mock.calls[0]![0])).toContain('Hi')
     const cancel = fakeInteraction('cancel', { id: a!.id })
     await gamenightCommand.execute(cancel as never, { db })
     const rows = await db.select().from(scheduledAnnouncements)

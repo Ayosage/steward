@@ -6,6 +6,7 @@ function clock(start = 0) {
   let t = start
   return { now: () => t, advance: (ms: number) => (t += ms) }
 }
+import { addressKey } from '../src/http.js'
 
 describe('rate limiter', () => {
   it('allows a burst up to capacity, then denies with a retry-after', () => {
@@ -35,22 +36,25 @@ describe('rate limiter', () => {
     expect(limiter.take('game-server').allowed).toBe(true)
   })
 
-  it('bounds memory: full buckets are swept and new keys are refused at the cap', () => {
+  it('bounds memory by forgetting the key unused for longest, never by locking new ones out', () => {
     const c = clock()
     const limiter = createRateLimiter({ capacity: 1, refillPerMinute: 60, maxKeys: 2, now: c.now })
     limiter.take('a')
     limiter.take('b')
-    expect(limiter.size()).toBe(2)
-    // Both spent their token and have not refilled: a third key is refused, not stored.
-    expect(limiter.take('c').allowed).toBe(false)
-    expect(limiter.size()).toBe(2)
-    // A key already tracked is still served.
-    c.advance(1_000)
-    expect(limiter.take('a').allowed).toBe(true)
-    // Once buckets refill they are swept, making room again.
-    c.advance(60_000)
+    limiter.take('a')
     expect(limiter.take('c').allowed).toBe(true)
-    expect(limiter.size()).toBeLessThanOrEqual(2)
+    expect(limiter.size()).toBe(2)
+    expect(limiter.take('a').allowed).toBe(false)
+    expect(limiter.take('b').allowed).toBe(true)
+  })
+
+  it('gives back what a request that does not count had spent, and never more than the burst', () => {
+    const limiter = createRateLimiter({ capacity: 1, refillPerMinute: 60, now: clock().now })
+    limiter.take('a')
+    limiter.refund('a')
+    limiter.refund('a')
+    expect(limiter.take('a').allowed).toBe(true)
+    expect(limiter.take('a').allowed).toBe(false)
   })
 })
 
@@ -76,15 +80,32 @@ describe('createWindowLimiter', () => {
     expect(rl.take('a').allowed).toBe(false)
   })
 
-  it('forgets idle keys, and turns new ones away rather than grow without end', () => {
+  it('forgets idle keys, then the one unused for longest, rather than turn new ones away', () => {
     let t = 0
     const rl = createWindowLimiter({ limit: 1, windowMs: 1000, maxKeys: 2, now: () => t })
     rl.take('a')
     rl.take('b')
-    expect(rl.take('c').allowed).toBe(false)
-    expect(rl.size()).toBe(2)
-    t = 1000
     expect(rl.take('c').allowed).toBe(true)
+    expect(rl.size()).toBe(2)
+    expect(rl.take('b').allowed).toBe(false)
+    t = 1000
+    expect(rl.take('d').allowed).toBe(true)
     expect(rl.size()).toBe(1)
+  })
+})
+
+describe('addressKey', () => {
+  it('counts a whole /64 of IPv6 as one caller, however it is written', () => {
+    const home = addressKey('2001:db8:1:2:aaaa:bbbb:cccc:dddd')
+    expect(home).toBe('2001:db8:1:2::/64')
+    expect(addressKey('2001:0DB8:0001:0002::9')).toBe(home)
+    expect(addressKey('2001:db8:1:3::9')).not.toBe(home)
+    expect(addressKey('::1')).toBe('0:0:0:0::/64')
+    expect(addressKey('fe80::1%en0')).toBe('fe80:0:0:0::/64')
+  })
+  it('leaves IPv4 alone, and knows it inside IPv6', () => {
+    expect(addressKey('203.0.113.7')).toBe('203.0.113.7')
+    expect(addressKey('::ffff:203.0.113.7')).toBe('203.0.113.7')
+    expect(addressKey('unknown')).toBe('unknown')
   })
 })

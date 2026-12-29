@@ -26,6 +26,7 @@ export const rolesCommand = {
       await interaction.reply({ content: 'This command only works in a server.', flags: MessageFlags.Ephemeral })
       return
     }
+    await interaction.deferReply()
     for (const game of games) {
       const existing = interaction.guild.roles.cache.find((r) => r.name === game.name)
       const role = existing ?? (await interaction.guild.roles.create({ name: game.name, mentionable: true }))
@@ -38,7 +39,7 @@ export const rolesCommand = {
       .setCustomId('roles:pick')
       .setPlaceholder('Pick a game to toggle its role')
       .addOptions(games.map((g) => ({ label: g.name, value: g.slug })))
-    await interaction.reply({
+    await interaction.editReply({
       content: 'Grab a game role to get pinged for game nights:',
       components: [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu)],
     })

@@ -24,16 +24,17 @@ export const leaderboardCommand = {
       await interaction.reply({ content: `Unknown game \`${slug}\` — see /games.` })
       return
     }
+    await interaction.deferReply()
     const rows = await leaderboard(deps.db, interaction.guildId, slug)
     if (rows.length === 0) {
-      await interaction.reply({ content: `No completed ${game.name} games yet.` })
+      await interaction.editReply({ content: `No completed ${game.name} games yet.` })
       return
     }
     const lines = rows.map(
       (r, i) => `${i + 1}. <@${r.discordUserId}> — ${r.wins} win${r.wins === 1 ? '' : 's'} / ${r.games} (${Math.round(r.winRate * 100)}%)`,
     )
     const embed = new EmbedBuilder().setTitle(`${game.name} — leaderboard`).setDescription(lines.join('\n')).setColor(0x2c6e8f)
-    await interaction.reply({ embeds: [embed] })
+    await interaction.editReply({ embeds: [embed] })
   },
 
   async autocomplete(interaction: AutocompleteInteraction): Promise<void> {

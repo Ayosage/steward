@@ -72,6 +72,8 @@ export interface LiveTable {
   /** People holding a seat, connected or not. */
   humans: number
   names: string[]
+  /** The seat tokens of the people in those seats. Only a game that knows Steward is asking says; they are as good as a login. */
+  tokens?: string[]
 }
 
 export type LiveResult = { kind: 'ok'; table: LiveTable } | { kind: 'gone' } | { kind: 'unreachable' }
@@ -84,6 +86,7 @@ const lobbySchema = z.object({
   targetPlayers: z.number().int(),
   botCount: z.number().int(),
   seatNames: z.array(z.string()),
+  seatTokens: z.array(z.string()).optional(),
 })
 
 /** Never throws: a game that is down is an ordinary answer here, and callers fall back to what they saved. */
@@ -99,7 +102,7 @@ export async function fetchLiveTable(game: GameDef, code: string, fetchFn: typeo
     const people = lobby.seats.flatMap((id, i) => (id.startsWith('bot-') ? [] : [lobby.seatNames[i] ?? '']))
     return {
       kind: 'ok',
-      table: { phase: lobby.phase, capacity: lobby.targetPlayers - lobby.botCount, humans: people.length, names: people },
+      table: { phase: lobby.phase, capacity: lobby.targetPlayers - lobby.botCount, humans: people.length, names: people, ...(lobby.seatTokens ? { tokens: lobby.seatTokens } : {}) },
     }
   } catch {
     return { kind: 'unreachable' }

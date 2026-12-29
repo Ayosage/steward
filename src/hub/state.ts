@@ -1,10 +1,10 @@
 import { and, desc, eq, gt, inArray, isNull, or } from 'drizzle-orm'
 import type { Db } from '../db/index.js'
 import { matches, seats, type MatchRow, type SeatRow } from '../db/schema.js'
-import { fetchLiveTable, type LiveResult } from '../game-client.js'
+import { fetchLiveTable, type LiveResult, type LiveTable } from '../game-client.js'
 import { games, type GameDef } from '../games.js'
 import { onGuildChange } from '../guild-changes.js'
-import { ACTIVE_GRACE_MS, isExpired } from '../matches.js'
+import { ACTIVE_GRACE_MS, heldSeats } from '../matches.js'
 import { tableName } from '../names.js'
 import { topWinners } from '../stats.js'
 import type { HubIdentity } from './token.js'
@@ -35,8 +35,8 @@ export interface HubView {
 
 export interface HubState {
   view(id: HubIdentity): Promise<HubView>
-  /** The waiting match of this game that this person already hosts, if any. */
-  hosted(id: HubIdentity, slug: string): Promise<MatchRow | null>
+  /** The waiting match of this game that this person already hosts, if any, with the game's word on it. */
+  hosted(id: HubIdentity, slug: string): Promise<{ match: MatchRow; table: LiveTable } | null>
 }
 
 export interface HubStateDeps {
@@ -47,6 +47,8 @@ export interface HubStateDeps {
 }
 
 const LIVE_MS = 5_000
+/** A match under way is asked about less: some rooms go back to waiting for another game. */
+const PLAYING_MS = 30_000
 const HEALTH_MS = 30_000
 const HEALTH_TIMEOUT_MS = 1_500
 const LOAD_TIMEOUT_MS = 10_000
@@ -61,6 +63,8 @@ interface OpenRow {
 
 interface Loaded {
   rows: OpenRow[]
+  /** Every match still open here, shown or not. */
+  open: Set<number>
   wins: Map<string, { name: string; wins: number }[]>
 }
 
@@ -69,8 +73,8 @@ interface Guild {
   /** Bumped by every change; a load only counts if it started at the current version. */
   version: number
   load?: { version: number; data: Promise<Loaded> }
-  live: Map<number, { at: number; result: Promise<LiveResult> }>
-  /** Matches that have begun or gone. They never wait again, so nobody asks again. */
+  live: Map<number, { at: number; for: number; result: Promise<LiveResult> }>
+  /** Matches the game no longer has. Nobody asks again. */
   closed: Set<number>
 }
 
@@ -112,7 +116,7 @@ export function createHubState(deps: HubStateDeps): HubState {
     return guild
   }
 
-  async function read(guildId: string): Promise<Loaded> {
+  async function read(guildId: string, closed: Set<number>): Promise<Loaded> {
     const cutoff = new Date(now() - ACTIVE_GRACE_MS)
     const open = await db
       .select()
@@ -125,24 +129,24 @@ export function createHubState(deps: HubStateDeps): HubState {
         ),
       )
       .orderBy(desc(matches.id))
-    const newest = open.filter((m) => !isExpired(m, new Date(now()))).slice(0, MAX_MATCHES)
+    // Past its launch expiry a room may still be waiting: the game knows, so it is asked.
+    const newest = open.filter((m) => !closed.has(m.id)).slice(0, MAX_MATCHES)
     const taken = newest.length
       ? await db.select().from(seats).where(inArray(seats.matchId, newest.map((m) => m.id))).orderBy(seats.id)
       : []
     const wins = new Map<string, { name: string; wins: number }[]>()
     for (const game of games) wins.set(game.slug, await topWinners(db, guildId, game.slug, TOP))
-    return { rows: newest.map((match) => ({ match, seats: taken.filter((s) => s.matchId === match.id) })), wins }
+    return { open: new Set(open.map((m) => m.id)), rows: newest.map((match) => ({ match, seats: taken.filter((s) => s.matchId === match.id) })), wins }
   }
 
   function load(guildId: string, guild: Guild): Promise<Loaded> {
     if (guild.load?.version === guild.version) return guild.load.data
-    const entry = { version: guild.version, data: within(LOAD_TIMEOUT_MS, read(guildId)) }
+    const entry = { version: guild.version, data: within(LOAD_TIMEOUT_MS, read(guildId, guild.closed)) }
     guild.load = entry
     entry.data.then(
-      ({ rows }) => {
-        const known = new Set(rows.map((r) => r.match.id))
-        for (const id of guild.live.keys()) if (!known.has(id)) guild.live.delete(id)
-        for (const id of guild.closed) if (!known.has(id)) guild.closed.delete(id)
+      ({ open }) => {
+        for (const id of guild.live.keys()) if (!open.has(id)) guild.live.delete(id)
+        for (const id of guild.closed) if (!open.has(id)) guild.closed.delete(id)
       },
       () => {
         // a failed read is not an answer: the next refresh tries again
@@ -154,19 +158,21 @@ export function createHubState(deps: HubStateDeps): HubState {
 
   function liveTable(guild: Guild, match: MatchRow, game: GameDef): Promise<LiveResult> {
     const kept = guild.live.get(match.id)
-    if (kept && now() - kept.at < LIVE_MS) return kept.result
+    if (kept && now() - kept.at < kept.for) return kept.result
     const result = askGame(game, match.code).then((r) => {
-      if (r.kind === 'gone' || (r.kind === 'ok' && r.table.phase !== 'waiting')) guild.closed.add(match.id)
+      if (r.kind === 'gone') guild.closed.add(match.id)
+      if (r.kind === 'ok' && r.table.phase !== 'waiting') entry.for = PLAYING_MS
       return r
     })
-    guild.live.set(match.id, { at: now(), result })
+    const entry = { at: now(), for: LIVE_MS, result }
+    guild.live.set(match.id, entry)
     return result
   }
 
-  /** Every match of this game that has not begun, with the game's answer about it. */
+  /** Every match of this game the game may still have, with the game's answer about it. */
   function askAll(guild: Guild, rows: OpenRow[], game: GameDef): Promise<{ row: OpenRow; result: LiveResult }[]> {
     const current = rows.filter(
-      ({ match }) => match.gameSlug === game.slug && !guild.closed.has(match.id) && !isExpired(match, new Date(now())),
+      ({ match }) => match.gameSlug === game.slug && !guild.closed.has(match.id),
     )
     return Promise.all(current.map(async (row) => ({ row, result: await liveTable(guild, row.match, game) })))
   }
@@ -186,7 +192,7 @@ export function createHubState(deps: HubStateDeps): HubState {
       const shown = await Promise.all(
         games.map(async (game): Promise<HubGame> => {
           const [up, asked] = await Promise.all([isUp(game), askAll(guild, rows, game)])
-          const open = asked.flatMap(({ row, result }) => (result.kind === 'ok' ? (describe(row, result.table, id) ?? []) : []))
+          const open = asked.flatMap(({ row, result }) => (result.kind === 'ok' ? (describe(row, result.table, id, new Date(now())) ?? []) : []))
           return {
             slug: game.slug,
             up,
@@ -205,34 +211,25 @@ export function createHubState(deps: HubStateDeps): HubState {
       const { rows } = await load(id.guildId, guild)
       const own = rows.filter(({ match }) => match.createdByDiscordId === id.userId)
       const asked = await askAll(guild, own, game)
-      return asked.find(({ result }) => result.kind === 'ok' && result.table.phase === 'waiting')?.row.match ?? null
+      for (const { row, result } of asked) if (result.kind === 'ok' && result.table.phase === 'waiting') return { match: row.match, table: result.table }
+      return null
     },
   }
 }
 
-type Table = Extract<LiveResult, { kind: 'ok' }>['table']
-
-function describe({ match, seats: saved }: OpenRow, table: Table, viewer: HubIdentity): HubMatch | null {
+function describe({ match, seats: saved }: OpenRow, table: LiveTable, viewer: HubIdentity, now: Date): HubMatch | null {
   if (table.phase !== 'waiting') return null
-  const taken = Math.max(saved.length, table.humans)
+  // Someone who asked for a seat but has not opened the game yet is known only to Steward.
+  const { coming, taken, has } = heldSeats(saved, table, now)
   const free = Math.max(0, table.capacity - taken)
-  const mine = saved.some((s) => s.discordUserId === viewer.userId)
+  const mine = has(viewer.userId)
   if (free === 0 && !mine) return null
-  // Someone who has a seat but has not opened the game yet is known only to Steward.
   const seated = table.names.map((name) => name || 'Player')
-  const unmatched = [...seated]
-  const coming = saved.flatMap((s) => {
-    const name = tableName(s.displayName ?? '') || 'Player'
-    const at = unmatched.indexOf(name)
-    if (at === -1) return [name]
-    unmatched.splice(at, 1)
-    return []
-  })
   const hostSeat = saved.find((s) => s.discordUserId === match.createdByDiscordId)
   return {
     id: match.id,
     host: tableName(hostSeat?.displayName ?? '') || seated[0] || 'Player',
-    names: [...seated, ...coming].slice(0, taken),
+    names: [...seated, ...coming.map((s) => tableName(s.displayName ?? '') || 'Player')].slice(0, taken),
     free,
     size: table.capacity,
     mine,
