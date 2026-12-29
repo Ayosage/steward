@@ -75,19 +75,16 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   if (req.method !== 'POST' || req.url !== '/webhooks/results') return send(404, { error: 'not found' })
 
   // Only failures count against a source. Every game reports from Cloudflare's shared addresses,
-  // so a busy evening must not use up what a stranger's guesses are limited by.
+  // so a busy evening must not use up what a stranger's guesses are limited by. Charged up front
+  // and given back below, so a hundred guesses at once cannot all slip in before the first counts.
   const source = clientKey(req)
-  const refuse = (error: string): void => {
-    ctx.rateLimit.take(source)
-    reject(401, { error })
-  }
-  const verdict = ctx.rateLimit.peek(source)
+  const verdict = ctx.rateLimit.take(source)
   if (!verdict.allowed) return reject(429, { error: 'too many requests' }, { 'retry-after': String(verdict.retryAfter) })
 
   const auth = req.headers.authorization ?? ''
-  if (!auth.startsWith('Bearer ')) return refuse('missing bearer token')
+  if (!auth.startsWith('Bearer ')) return reject(401, { error: 'missing bearer token' })
   const token = auth.slice('Bearer '.length)
-  if (!CALLBACK_TOKEN.test(token)) return refuse('bad callback token')
+  if (!CALLBACK_TOKEN.test(token)) return reject(401, { error: 'bad callback token' })
 
   // Declared oversize never gets read at all.
   const declared = Number(req.headers['content-length'])
@@ -102,7 +99,8 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
     .from(matches)
     .where(eq(matches.callbackToken, token))
     .limit(1)
-  if (!known) return refuse('bad callback token')
+  if (!known) return reject(401, { error: 'bad callback token' })
+  ctx.rateLimit.refund(source)
 
   const body = await readBody(req, ctx.maxBodyBytes)
   if (!body.ok) {

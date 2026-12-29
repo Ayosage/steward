@@ -44,15 +44,17 @@ describe('rate limiter', () => {
     limiter.take('a')
     expect(limiter.take('c').allowed).toBe(true)
     expect(limiter.size()).toBe(2)
-    expect(limiter.peek('a').allowed).toBe(false)
-    expect(limiter.peek('b').allowed).toBe(true)
+    expect(limiter.take('a').allowed).toBe(false)
+    expect(limiter.take('b').allowed).toBe(true)
   })
 
-  it('peeks without spending', () => {
+  it('gives back what a request that does not count had spent, and never more than the burst', () => {
     const limiter = createRateLimiter({ capacity: 1, refillPerMinute: 60, now: clock().now })
-    for (let i = 0; i < 5; i++) expect(limiter.peek('a').allowed).toBe(true)
     limiter.take('a')
-    expect(limiter.peek('a')).toEqual({ allowed: false, retryAfter: 1 })
+    limiter.refund('a')
+    limiter.refund('a')
+    expect(limiter.take('a').allowed).toBe(true)
+    expect(limiter.take('a').allowed).toBe(false)
   })
 })
 
@@ -85,7 +87,7 @@ describe('createWindowLimiter', () => {
     rl.take('b')
     expect(rl.take('c').allowed).toBe(true)
     expect(rl.size()).toBe(2)
-    expect(rl.peek('b').allowed).toBe(false)
+    expect(rl.take('b').allowed).toBe(false)
     t = 1000
     expect(rl.take('d').allowed).toBe(true)
     expect(rl.size()).toBe(1)

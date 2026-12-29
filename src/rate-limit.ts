@@ -13,8 +13,8 @@ export interface RateLimitVerdict {
 
 export interface RateLimiter {
   take(key: string): RateLimitVerdict
-  /** What `take` would say, without spending anything. */
-  peek(key: string): RateLimitVerdict
+  /** Gives back what the last `take` spent, for a request that turned out not to count. */
+  refund(key: string): void
   /** Live bucket count, for tests and diagnostics. */
   size(): number
 }
@@ -73,10 +73,9 @@ export function createRateLimiter(opts: RateLimiterOptions): RateLimiter {
       bucket.tokens -= 1
       return { allowed: true, retryAfter: 0 }
     },
-    peek(key) {
+    refund(key) {
       const bucket = buckets.get(key)
-      const tokens = bucket ? Math.min(capacity, bucket.tokens + (now() - bucket.updatedAt) * perMs) : capacity
-      return tokens >= 1 ? { allowed: true, retryAfter: 0 } : { allowed: false, retryAfter: Math.max(1, Math.ceil((1 - tokens) / perMs / 1000)) }
+      if (bucket) bucket.tokens = Math.min(capacity, bucket.tokens + 1)
     },
     size: () => buckets.size,
   }
@@ -102,11 +101,8 @@ export function createWindowLimiter(opts: WindowLimiterOptions): RateLimiter {
   /** When each request in the window was let through, oldest first. */
   const taken = new Map<string, number[]>()
 
-  const recentFor = (key: string, t: number): number[] => (taken.get(key) ?? []).filter((at) => t - at < windowMs)
-  const wait = (recent: number[], t: number): RateLimitVerdict => ({ allowed: false, retryAfter: Math.max(1, Math.ceil((recent[0]! + windowMs - t) / 1000)) })
-
   const sweep = (t: number): void => {
-    for (const [key, times] of taken) if (t - times.at(-1)! >= windowMs) taken.delete(key)
+    for (const [key, times] of taken) if (times.length === 0 || t - times.at(-1)! >= windowMs) taken.delete(key)
   }
 
   return {
@@ -116,20 +112,18 @@ export function createWindowLimiter(opts: WindowLimiterOptions): RateLimiter {
         sweep(t)
         if (taken.size >= maxKeys) taken.delete(taken.keys().next().value!)
       }
-      const recent = recentFor(key, t)
+      const recent = (taken.get(key) ?? []).filter((at) => t - at < windowMs)
       taken.delete(key)
       if (recent.length >= limit) {
         taken.set(key, recent)
-        return wait(recent, t)
+        return { allowed: false, retryAfter: Math.max(1, Math.ceil((recent[0]! + windowMs - t) / 1000)) }
       }
       recent.push(t)
       taken.set(key, recent)
       return { allowed: true, retryAfter: 0 }
     },
-    peek(key) {
-      const t = now()
-      const recent = recentFor(key, t)
-      return recent.length >= limit ? wait(recent, t) : { allowed: true, retryAfter: 0 }
+    refund(key) {
+      taken.get(key)?.pop()
     },
     size: () => taken.size,
   }

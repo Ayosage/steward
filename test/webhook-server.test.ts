@@ -196,6 +196,13 @@ describe('webhook server', () => {
     expect(Number(limited.headers.get('retry-after'))).toBeGreaterThan(0)
   })
 
+  it('counts guesses sent all at once, before any of them is answered', async () => {
+    const { base, calls } = await setup()
+    const all = await Promise.all(Array.from({ length: 60 }, (_, i) => post(base, `cb_guess${i}`, GOOD).then((r) => r.status)))
+    expect(all.filter((s) => s === 401).length).toBeLessThanOrEqual(31)
+    expect(calls.length).toBeLessThanOrEqual(31)
+  })
+
   it('does not count real results against the address they come from', async () => {
     const { base } = await setup()
     for (let i = 0; i < 40; i++) expect((await post(base, 'cb_good', GOOD)).status).toBe(200)
