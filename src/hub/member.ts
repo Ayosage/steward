@@ -39,10 +39,14 @@ export function createMemberCheck(ask: (guildId: string, userId: string) => Prom
 const UNKNOWN_MEMBER = 10007
 const UNKNOWN_USER = 10013
 
+/**
+ * A server can add Steward's commands without adding the bot. Discord then tells it
+ * nothing about who is in there, which is not the same as somebody having left.
+ */
 async function memberOf(client: Client, guildId: string, userId: string) {
   if (!client.isReady()) throw new Error('Discord is not connected')
   const guild = client.guilds.cache.get(guildId)
-  if (!guild) return null // Steward itself is not in that server any more
+  if (!guild) return 'unknown'
   try {
     return await guild.members.fetch({ user: userId, force: true, cache: false })
   } catch (e) {
@@ -52,12 +56,13 @@ async function memberOf(client: Client, guildId: string, userId: string) {
   }
 }
 
+/** Without the bot in the server there is nobody to ask, so the signed link is what counts. */
 export const askDiscord = (client: Client) => async (guildId: string, userId: string) => (await memberOf(client, guildId, userId)) !== null
 
 /** The channel, if this person could post in it themselves. The hub must not be a way round a channel's permissions. */
 export async function channelFor(client: Client, channelId: string, guildId: string, userId: string) {
   const [channel, member] = await Promise.all([client.channels.fetch(channelId), memberOf(client, guildId, userId)])
-  if (!member || !channel?.isSendable() || channel.isDMBased() || channel.guildId !== guildId) return null
+  if (!member || member === 'unknown' || !channel?.isSendable() || channel.isDMBased() || channel.guildId !== guildId) return null
   const can = channel.permissionsFor(member)
   if (!can?.has([PermissionFlagsBits.ViewChannel, channel.isThread() ? PermissionFlagsBits.SendMessagesInThreads : PermissionFlagsBits.SendMessages])) return null
   if (channel.type === ChannelType.PrivateThread && !can.has(PermissionFlagsBits.ManageThreads)) {
