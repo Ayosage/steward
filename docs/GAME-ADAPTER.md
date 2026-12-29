@@ -65,3 +65,13 @@ is absent for anonymous seats. `stats` is a free-form per-game extras blob:
 stored and rendered on the result embed, never aggregated in v1. Webhooks
 are idempotent — seats upsert by token, first transition to `completed`
 wins and posts embeds.
+
+## Lobby answer: who is seated (optional)
+
+Steward asks `GET /matches/:code` with its launch bearer token. A game may
+then add `seatTokens`: the seat tokens of everyone holding a seat now, bots and
+anonymous players left out, `[]` when there are none. A token is as good as
+the seat itself, so it must appear only in an answer to that bearer token, never
+in a public answer or in what players are sent. With it, Steward frees a seat
+as soon as its owner leaves. Without it, Steward goes by names, and keeps a
+seat nobody has claimed for five minutes (the host's for thirty).

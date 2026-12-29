@@ -1,4 +1,5 @@
 import type http from 'node:http'
+import { isIPv6 } from 'node:net'
 
 /**
  * After an early rejection the rest of the upload is read and thrown away rather than
@@ -18,7 +19,22 @@ const LINGER_BYTES = 16 * 1024 * 1024
 export function clientKey(req: http.IncomingMessage): string {
   const fly = req.headers['fly-client-ip']
   const header = Array.isArray(fly) ? fly[0] : fly
-  return header?.trim() || req.socket.remoteAddress || 'unknown'
+  return addressKey(header?.trim() || req.socket.remoteAddress || 'unknown')
+}
+
+/** One home or server usually holds a whole /64 of IPv6, so that is what counts as one caller. */
+export function addressKey(ip: string): string {
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip)
+  if (mapped) return mapped[1]!
+  const bare = ip.split('%')[0]!
+  if (!isIPv6(bare)) return ip
+  const [head, tail] = bare.split('::') as [string, string?]
+  const front = head ? head.split(':') : []
+  const back = tail ? tail.split(':') : []
+  // a dotted ending stands for two groups
+  const groups = front.length + back.length + (bare.includes('.') ? 1 : 0)
+  const all = tail === undefined ? front : [...front, ...Array<string>(8 - groups).fill('0'), ...back]
+  return `${all.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(':')}::/64`
 }
 
 /** Drain and discard the rest of a request under a time and byte budget, then hang up. */

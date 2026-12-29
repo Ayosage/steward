@@ -31,11 +31,12 @@ export const configCommand = {
       await interaction.reply({ content: 'This command only works in a server.', flags: MessageFlags.Ephemeral })
       return
     }
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral })
     const channel = interaction.options.getChannel('channel', true)
     await deps.db
       .insert(guildConfig)
       .values({ guildId: interaction.guildId, matchLogChannelId: channel.id })
       .onConflictDoUpdate({ target: guildConfig.guildId, set: { matchLogChannelId: channel.id } })
-    await interaction.reply({ content: `Match results will be archived in ${channel.toString()}.`, flags: MessageFlags.Ephemeral })
+    await interaction.editReply({ content: `Match results will be archived in ${channel.toString()}.` })
   },
 }

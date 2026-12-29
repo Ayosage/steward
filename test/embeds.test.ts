@@ -13,7 +13,7 @@ const MATCH: MatchRow = {
 function seat(over: Partial<SeatRow>): SeatRow {
   return {
     id: 1, matchId: 7, seatToken: 'st_x', discordUserId: null, displayName: null,
-    placement: null, winner: null, stats: null, ...over,
+    askedAt: new Date(0), placement: null, winner: null, stats: null, ...over,
   }
 }
 
@@ -28,7 +28,7 @@ describe('matchEmbed / joinRow', () => {
 
   it('says how the match starts, which differs for a game with a fixed table', () => {
     expect(matchEmbed(getGame('catan')!, MATCH).toJSON().description).toContain('The host sets up the table')
-    expect(matchEmbed(getGame('tak')!, { ...MATCH, players: 2, bots: 0 }).toJSON().description).toBe('Click **Join** for your personal seat link. The match starts when everyone has sat down.')
+    expect(matchEmbed(getGame('tak')!, { ...MATCH, players: 2, bots: 0 }).toJSON().description).toBe('Click **Join** for your personal seat link. The match starts once everyone is in and ready.')
   })
 
   it('joinRow carries the match id in the customId', () => {
@@ -48,6 +48,18 @@ describe('resultEmbed', () => {
     expect(flat).toContain('🏆')
     expect(flat).toContain('vp: 10')
     expect(flat).toContain('longestRoad')
+  })
+
+  it('shows names and stats as plain text: no links, no formatting, no pings', () => {
+    const rows = [seat({ displayName: '**[win](https://evil.example)**', stats: { 'https://evil.example': '<@123>' } })]
+    const text = resultEmbed(getGame('catan')!, MATCH, rows).toJSON().description!
+    expect(text).not.toMatch(/https?:\/\//)
+    expect(text).not.toMatch(/(?<!\\)\*\*|(?<!\\)\[|(?<!\\)<@/)
+  })
+
+  it('fits what Discord allows, however much a game reports', () => {
+    const stats = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`k${i}`, 'x'.repeat(200)]))
+    expect(resultEmbed(getGame('catan')!, MATCH, [seat({ stats })]).toJSON().description!.length).toBeLessThanOrEqual(4096)
   })
 
   it('labels abandoned matches and tolerates empty seats', () => {

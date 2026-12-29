@@ -1,4 +1,4 @@
-import { and, desc, eq, isNotNull, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 import type { Db } from './db/index.js'
 import { matches, seats } from './db/schema.js'
 
@@ -19,11 +19,30 @@ export interface LeaderRow {
 const gamesExpr = sql<number>`count(*)`.mapWith(Number)
 const winsExpr = sql<number>`count(*) filter (where ${seats.winner})`.mapWith(Number)
 
+/**
+ * Only a match two people from Discord finished counts. Beating bots, or yourself in a
+ * second tab, is not a win. A seat with no placement was given up before the end.
+ */
+const counts = (db: Db) =>
+  and(
+    eq(matches.status, 'completed'),
+    isNotNull(seats.placement),
+    inArray(
+      matches.id,
+      db
+        .select({ id: seats.matchId })
+        .from(seats)
+        .where(and(isNotNull(seats.discordUserId), isNotNull(seats.placement)))
+        .groupBy(seats.matchId)
+        .having(sql`count(*) >= 2`),
+    ),
+  )
+
 /** Derived on the fly from seats ⋈ matches; only completed matches count. */
 export async function playerStats(db: Db, guildId: string, discordUserId: string, gameSlug?: string): Promise<GameStats[]> {
   const filters = [
     eq(matches.guildId, guildId),
-    eq(matches.status, 'completed'),
+    counts(db),
     eq(seats.discordUserId, discordUserId),
   ]
   if (gameSlug) filters.push(eq(matches.gameSlug, gameSlug))
@@ -45,7 +64,7 @@ export async function leaderboard(db: Db, guildId: string, gameSlug: string, lim
     .where(
       and(
         eq(matches.guildId, guildId),
-        eq(matches.status, 'completed'),
+        counts(db),
         eq(matches.gameSlug, gameSlug),
         isNotNull(seats.discordUserId),
       ),
@@ -76,7 +95,7 @@ export async function topWinners(
     .where(
       and(
         eq(matches.guildId, guildId),
-        eq(matches.status, 'completed'),
+        counts(db),
         eq(matches.gameSlug, gameSlug),
         isNotNull(seats.discordUserId),
       ),

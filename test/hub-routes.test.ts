@@ -35,7 +35,7 @@ async function setup(raw?: Db, over: Partial<HubDeps> = {}) {
   // the limits stand still, so a slow machine cannot refill them mid-test
   const frozen = Date.now()
   const hub = createHubHandler({
-    db, state, live, announce, secret: 'secret', origin: ORIGIN, publicBaseUrl: 'http://steward.example', limitClock: () => frozen,
+    db, state, live, announce, member: async () => true, secret: 'secret', origin: ORIGIN, publicBaseUrl: 'http://steward.example', limitClock: () => frozen,
     launch: (args) => launchMatch({ ...args, createMatch }), ...over,
   })
   server = createWebhookServer({ db, onResult: async () => undefined, isGatewayReady: () => true, hub })
@@ -140,7 +140,7 @@ describe('POST /hub/matches', () => {
       guildId: 'g1', channelId: 'c1', gameSlug: 'catan', code: 'DONE', joinUrl: 'http://play.example/?join=DONE',
       callbackToken: 'cb_done', createdByDiscordId: 'ana', players: 4, bots: 0, status: 'completed',
     }).returning()
-    const { start } = await setup(db, { state: { view: async () => { throw new Error('unused') }, hosted: async () => ({ ...done!, status: 'pending' }) } })
+    const { start } = await setup(db, { state: { view: async () => { throw new Error('unused') }, hosted: async () => ({ match: { ...done!, status: 'pending' as const }, table: { phase: 'waiting' as const, capacity: 4, humans: 0, names: [] } }) } })
     expect((await start()).status).toBe(201)
   })
 
@@ -183,6 +183,25 @@ describe('POST /hub/matches/:id/join', () => {
     await start()
     live.mockResolvedValue(result)
     expect(await join(1)).toMatchObject({ status, body: { error } })
+  })
+})
+
+describe('leaving the server', () => {
+  it('ends the link of somebody who is no longer in the server, before any other work', async () => {
+    const member = vi.fn(async (_g: string, u: string) => u !== 'ana')
+    const { call, start, join, calls, createMatch } = await setup(undefined, { member })
+    expect(await call('GET', '/hub', { as: ANA })).toMatchObject({ status: 401, body: { error: 'invalid' } })
+    expect((await start()).status).toBe(401)
+    expect((await join(1, ANA)).status).toBe(401)
+    expect(calls).toEqual([])
+    expect(createMatch).not.toHaveBeenCalled()
+    expect((await call('GET', '/hub', { as: LOU })).status).toBe(200)
+    expect(member).toHaveBeenCalledWith('g1', 'ana')
+  })
+
+  it('does not guess when Discord cannot say, and does not end the link either', async () => {
+    const { call } = await setup(undefined, { member: async () => { throw new Error('Discord is down') } })
+    expect((await call('GET', '/hub', { as: ANA })).status).toBe(500)
   })
 })
 

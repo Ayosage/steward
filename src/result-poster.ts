@@ -4,6 +4,7 @@ import type { Db } from './db/index.js'
 import { guildConfig, type MatchRow, type SeatRow } from './db/schema.js'
 import { resultEmbed } from './embeds.js'
 import { getGame } from './games.js'
+import { explain } from './log.js'
 
 /** Posts the result embed to the launch channel, mirrored to the match-log if configured. */
 export function makeResultPoster(client: Pick<Client, 'channels'>, db: Db) {
@@ -22,7 +23,7 @@ export function makeResultPoster(client: Pick<Client, 'channels'>, db: Db) {
         const channel = await client.channels.fetch(channelId)
         if (channel?.isSendable()) await channel.send({ embeds: [embed] })
       } catch (e) {
-        console.error(`[results] could not post to channel ${channelId}:`, e)
+        console.error(`[results] could not post to channel ${channelId}:`, explain(e))
       }
     }
   }

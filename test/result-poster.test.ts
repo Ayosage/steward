@@ -11,7 +11,7 @@ const MATCH: MatchRow = {
   createdAt: new Date(), expiresAt: null, finishedAt: new Date(),
 }
 const SEATS: SeatRow[] = [
-  { id: 1, matchId: 1, seatToken: 'st_a', discordUserId: 'u2', displayName: 'Alice', placement: 1, winner: true, stats: { vp: 10 } },
+  { id: 1, matchId: 1, seatToken: 'st_a', discordUserId: 'u2', displayName: 'Alice', askedAt: new Date(), placement: 1, winner: true, stats: { vp: 10 } },
 ]
 
 function fakeClient(known: Record<string, { send: ReturnType<typeof vi.fn> } | null>) {

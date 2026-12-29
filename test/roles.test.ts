@@ -24,7 +24,8 @@ function fakeSetupInteraction(existingRoleNames: Record<string, string> = {}) {
       },
     },
     options: { getSubcommand: () => 'setup' },
-    reply: vi.fn(async (_opts: { content: string; components?: unknown[] }) => undefined),
+    deferReply: vi.fn(async () => undefined),
+    editReply: vi.fn(async (_opts: { content: string; components?: unknown[] }) => undefined),
   }
 }
 
@@ -41,7 +42,7 @@ describe('/roles setup', () => {
       { guildId: 'g1', gameSlug: 'tak', roleId: 'r-Tak' },
       { guildId: 'g1', gameSlug: 'sneak', roleId: 'r-SNEAK!' },
     ])
-    const reply = JSON.stringify(i.reply.mock.calls[0]![0])
+    const reply = JSON.stringify(i.editReply.mock.calls[0]![0])
     expect(reply).toContain('roles:pick')
   })
 
@@ -69,7 +70,8 @@ describe('role select', () => {
     const base = {
       guildId: 'g1',
       values: ['catan'],
-      reply: vi.fn(async () => undefined),
+      deferReply: vi.fn(async () => undefined),
+      editReply: vi.fn(async () => undefined),
     }
     const without = { ...base, member: { roles: { cache: { has: () => false }, add, remove } } }
     await handleRoleSelect(without as never, db)

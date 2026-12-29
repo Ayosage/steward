@@ -142,4 +142,34 @@ describe('mintSeat with the live table', () => {
     const [after] = await db.select().from(matches).where(eq(matches.id, stale.id))
     expect(after!.status).toBe('completed')
   })
+
+  it('keeps a match open for as long as the game says the room is waiting', async () => {
+    const db = await testDb()
+    const m = await seedMatch(db, { expiresAt: new Date(NOW.getTime() - 60_000) })
+    await expect(mintSeat(db, m, user(2), NOW)).rejects.toThrow(MatchClosedError)
+    await mintSeat(db, m, user(2), NOW, live())
+    const [after] = await db.select().from(matches).where(eq(matches.id, m.id))
+    expect(after!.expiresAt!.getTime()).toBeGreaterThan(NOW.getTime())
+  })
+
+  it('gives the seat of someone who never came to the next person, and holds it again if they ask again', async () => {
+    const db = await testDb()
+    const m = await seedMatch(db, { players: 2, bots: 0, createdByDiscordId: 'u1' })
+    const at = (min: number) => new Date(NOW.getTime() + min * 60_000)
+    const table = live({ capacity: 2, humans: 1, names: ['P1'] })
+    await mintSeat(db, m, user(1), NOW, live({ capacity: 2 }))
+    await mintSeat(db, m, user(2), NOW, table)
+    await expect(mintSeat(db, m, user(3), at(4), table)).rejects.toThrow(MatchFullError)
+    expect((await mintSeat(db, m, user(2), at(6), table)).reused).toBe(true)
+    await expect(mintSeat(db, m, user(3), at(7), table)).rejects.toThrow(MatchFullError)
+    expect((await mintSeat(db, m, user(3), at(12), table)).reused).toBe(false)
+  })
+
+  it("keeps the host's chair for half an hour", async () => {
+    const db = await testDb()
+    const m = await seedMatch(db, { players: 2, bots: 0, createdByDiscordId: 'u1' })
+    await mintSeat(db, m, user(1), NOW, live({ capacity: 2, tokens: [] }))
+    const later = new Date(NOW.getTime() + 20 * 60_000)
+    await expect(mintSeat(db, m, user(3), later, live({ capacity: 2, humans: 1, names: ['P2'], tokens: [] }))).rejects.toThrow(MatchFullError)
+  })
 })

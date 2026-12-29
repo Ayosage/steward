@@ -1,0 +1,1 @@
+ALTER TABLE "seats" ADD COLUMN "asked_at" timestamp with time zone DEFAULT now() NOT NULL;

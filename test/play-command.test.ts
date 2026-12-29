@@ -18,6 +18,9 @@ interface FakeInteraction {
   user: { id: string; displayName: string }
   reply: ReturnType<typeof vi.fn>
   followUp: ReturnType<typeof vi.fn>
+  deferReply: ReturnType<typeof vi.fn>
+  editReply: ReturnType<typeof vi.fn>
+  deleteReply: ReturnType<typeof vi.fn>
 }
 
 function fakeInteraction(opts: { game?: string; guildId?: string | null } = {}): FakeInteraction {
@@ -28,6 +31,9 @@ function fakeInteraction(opts: { game?: string; guildId?: string | null } = {}):
     user: { id: 'u1', displayName: 'Ayo' },
     reply: vi.fn(async () => ({ id: 'msg1' })),
     followUp: vi.fn(async () => undefined),
+    deferReply: vi.fn(async () => undefined),
+    editReply: vi.fn(async () => undefined),
+    deleteReply: vi.fn(async () => undefined),
   }
 }
 
@@ -48,7 +54,7 @@ describe('/play', () => {
     expect(match).toMatchObject({ gameSlug: 'catan', code: 'ABCD', createdByDiscordId: 'u1', players: 4, bots: 0 })
     const [hostSeat] = await db.select().from(seats)
     expect(hostSeat!.discordUserId).toBe('u1')
-    const reply = JSON.stringify(i.reply.mock.calls[0]![0])
+    const reply = JSON.stringify(i.editReply.mock.calls[0]![0])
     expect(reply).toContain(`join:${match!.id}`)
     expect(reply).toContain('ABCD')
     const dm = i.followUp.mock.calls[0]![0] as { content: string; flags: unknown }
@@ -60,11 +66,22 @@ describe('/play', () => {
     const db = await testDb()
     const i = fakeInteraction({ game: 'catan' })
     await playCommand.execute(i as never, deps(db, vi.fn(async () => { throw new GameLaunchError('could not reach the game server') })))
-    const reply = i.reply.mock.calls[0]![0] as { content: string; flags: unknown }
+    expect(i.deleteReply).toHaveBeenCalled()
+    const reply = i.followUp.mock.calls[0]![0] as { content: string; flags: unknown }
     expect(reply.content).toContain('Could not launch the match')
     expect(reply.flags).toBeTruthy()
     expect(await db.select().from(matches)).toHaveLength(0)
-    expect(i.followUp).not.toHaveBeenCalled()
+    expect(i.editReply).not.toHaveBeenCalled()
+  })
+
+  it('answers Discord before it asks the game', async () => {
+    const i = fakeInteraction({ game: 'catan' })
+    const create = vi.fn(async () => {
+      expect(i.deferReply).toHaveBeenCalled()
+      return LAUNCHED
+    })
+    await playCommand.execute(i as never, deps(await testDb(), create))
+    expect(create).toHaveBeenCalled()
   })
 
   it('rejects unknown games and DMs (no guild)', async () => {

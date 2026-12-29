@@ -25,6 +25,7 @@ const hub = createHubHandler({
   state: createHubState({ db, live: fetchLiveTable }),
   live: fetchLiveTable,
   launch: launchMatch,
+  member: async () => true,
   secret,
   origin: process.env.HUB_ORIGIN ?? 'http://localhost:5180',
   publicBaseUrl: `http://localhost:${port}`,

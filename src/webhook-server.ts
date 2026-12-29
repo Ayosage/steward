@@ -6,6 +6,7 @@ import { createHealthCheck, type HealthReport } from './health.js'
 import { clientKey, lingerClose, readBody } from './http.js'
 import { createRateLimiter, type RateLimiter } from './rate-limit.js'
 import { processResult, resultSchema } from './results.js'
+import { explain } from './log.js'
 
 /** A real result report is a few hundred bytes; 64 KiB leaves room for fat stats blobs. */
 export const MAX_BODY_BYTES = 64 * 1024
@@ -30,8 +31,7 @@ export interface WebhookDeps {
 }
 
 export function createWebhookServer(deps: WebhookDeps): http.Server {
-  // 30 requests/minute per source with a burst of 30. A real game server posts one
-  // result per match; anything near this ceiling is abuse. In-process is enough:
+  // 30 failed requests/minute per source with a burst of 30. In-process is enough:
   // see the note in rate-limit.ts.
   const rateLimit = deps.rateLimit ?? createRateLimiter({ capacity: 30, refillPerMinute: 30 })
   const health =
@@ -39,7 +39,7 @@ export function createWebhookServer(deps: WebhookDeps): http.Server {
   const maxBodyBytes = deps.maxBodyBytes ?? MAX_BODY_BYTES
   return http.createServer((req, res) => {
     handle(req, res, { deps, rateLimit, health, maxBodyBytes }).catch((e) => {
-      console.error('[webhook] handler crashed:', e)
+      console.error('[webhook] handler crashed:', explain(e))
       if (!res.headersSent) {
         res.writeHead(500, { 'content-type': 'application/json' })
         res.end(JSON.stringify({ error: 'internal error' }))
@@ -74,13 +74,20 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   if (deps.hub && /^\/hub(?:[/?]|$)/.test(req.url ?? '')) return deps.hub(req, res)
   if (req.method !== 'POST' || req.url !== '/webhooks/results') return send(404, { error: 'not found' })
 
-  const verdict = ctx.rateLimit.take(clientKey(req))
+  // Only failures count against a source. Every game reports from Cloudflare's shared addresses,
+  // so a busy evening must not use up what a stranger's guesses are limited by.
+  const source = clientKey(req)
+  const refuse = (error: string): void => {
+    ctx.rateLimit.take(source)
+    reject(401, { error })
+  }
+  const verdict = ctx.rateLimit.peek(source)
   if (!verdict.allowed) return reject(429, { error: 'too many requests' }, { 'retry-after': String(verdict.retryAfter) })
 
   const auth = req.headers.authorization ?? ''
-  if (!auth.startsWith('Bearer ')) return reject(401, { error: 'missing bearer token' })
+  if (!auth.startsWith('Bearer ')) return refuse('missing bearer token')
   const token = auth.slice('Bearer '.length)
-  if (!CALLBACK_TOKEN.test(token)) return reject(401, { error: 'bad callback token' })
+  if (!CALLBACK_TOKEN.test(token)) return refuse('bad callback token')
 
   // Declared oversize never gets read at all.
   const declared = Number(req.headers['content-length'])
@@ -95,7 +102,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
     .from(matches)
     .where(eq(matches.callbackToken, token))
     .limit(1)
-  if (!known) return reject(401, { error: 'bad callback token' })
+  if (!known) return refuse('bad callback token')
 
   const body = await readBody(req, ctx.maxBodyBytes)
   if (!body.ok) {
@@ -121,6 +128,6 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
       return send(200, { ok: true, duplicate: true })
     case 'ok':
       send(200, { ok: true })
-      deps.onResult(outcome.match, outcome.seats).catch((e) => console.error('[webhook] result posting failed:', e))
+      deps.onResult(outcome.match, outcome.seats).catch((e) => console.error('[webhook] result posting failed:', explain(e)))
   }
 }

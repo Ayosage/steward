@@ -196,6 +196,11 @@ describe('webhook server', () => {
     expect(Number(limited.headers.get('retry-after'))).toBeGreaterThan(0)
   })
 
+  it('does not count real results against the address they come from', async () => {
+    const { base } = await setup()
+    for (let i = 0; i < 40; i++) expect((await post(base, 'cb_good', GOOD)).status).toBe(200)
+  })
+
   it('answers duplicates with 200 without re-firing onResult', async () => {
     const { onResult, base } = await setup()
     await post(base, 'cb_good', GOOD)

@@ -1,11 +1,19 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } from 'discord.js'
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, escapeMarkdown } from 'discord.js'
 import type { MatchRow, SeatRow } from './db/schema.js'
 import type { GameDef } from './games.js'
+import { tableName } from './names.js'
+
+/** Text a player or a game chose, as plain text: no formatting, no links. */
+const plain = (text: string): string =>
+  escapeMarkdown(text, { heading: true, bulletedList: true, numberedList: true }).replace(/:\/\//g, ':\u200b//').replace(/[<[\]]/g, '\\$&')
+
+/** Discord's limit for a description is 4,096 characters. */
+const MAX_DESCRIPTION = 4000
 
 export function matchEmbed(game: GameDef, match: MatchRow): EmbedBuilder {
   const embed = new EmbedBuilder()
     .setTitle(`${game.name} match ready`)
-    .setDescription(`Click **Join** for your personal seat link. ${game.minPlayers === game.maxPlayers ? 'The match starts when everyone has sat down.' : 'The host sets up the table and starts the match in the browser.'}`)
+    .setDescription(`Click **Join** for your personal seat link. ${game.minPlayers === game.maxPlayers ? 'The match starts once everyone is in and ready.' : 'The host sets up the table and starts the match in the browser.'}`)
     .addFields(
       { name: 'Room code', value: `\`${match.code}\``, inline: true },
       { name: 'Seats', value: `${match.players} (${match.bots} bot${match.bots === 1 ? '' : 's'})`, inline: true },
@@ -27,21 +35,21 @@ export function joinRow(matchId: number): ActionRowBuilder<ButtonBuilder> {
 /** Free-form per-game extras blob, rendered compactly and never aggregated. */
 function statsLine(stats: unknown): string {
   if (!stats || typeof stats !== 'object' || Array.isArray(stats)) return ''
-  const parts = Object.entries(stats as Record<string, unknown>).map(([k, v]) => (v === true ? k : `${k}: ${String(v)}`))
+  const parts = Object.entries(stats as Record<string, unknown>).map(([k, v]) => plain((v === true ? k : `${k}: ${String(v)}`).slice(0, 60)))
   return parts.length ? ` — ${parts.join(' · ')}` : ''
 }
 
 export function resultEmbed(game: GameDef, match: MatchRow, seatRows: SeatRow[]): EmbedBuilder {
   const ordered = [...seatRows].sort((a, b) => (a.placement ?? 99) - (b.placement ?? 99))
   const lines = ordered.map((s) => {
-    const name = s.discordUserId ? `<@${s.discordUserId}>` : (s.displayName ?? 'Anonymous')
+    const name = s.discordUserId ? `<@${s.discordUserId}>` : (plain(tableName(s.displayName ?? '')) || 'Anonymous')
     const place = s.placement != null ? `${s.placement}. ` : ''
     return `${place}${s.winner ? '🏆 ' : ''}${name}${statsLine(s.stats)}`
   })
   const completed = match.status === 'completed'
   return new EmbedBuilder()
     .setTitle(`${game.name} — match ${completed ? 'complete' : 'abandoned'}`)
-    .setDescription(lines.join('\n') || 'No seat results reported.')
+    .setDescription(lines.join('\n').slice(0, MAX_DESCRIPTION) || 'No seat results reported.')
     .addFields({ name: 'Room code', value: `\`${match.code}\``, inline: true })
     .setColor(completed ? 0x3f9e58 : 0x8f6e2c)
 }

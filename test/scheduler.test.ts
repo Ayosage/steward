@@ -21,10 +21,10 @@ async function match(db: Db, status: 'pending' | 'active' | 'completed', expires
 }
 
 describe('sweepExpiredMatches', () => {
-  it('expires pending matches past expiry and long-stale active matches, leaves the rest', async () => {
+  it('expires matches a day past their expiry, begun or not, and leaves the rest', async () => {
     const db = await testDb()
-    const stalePending = await match(db, 'pending', hoursAgo(1))
-    const freshPending = await match(db, 'pending', hoursAgo(-1))
+    const stalePending = await match(db, 'pending', hoursAgo(25))
+    const freshPending = await match(db, 'pending', hoursAgo(2))
     const staleActive = await match(db, 'active', hoursAgo(25))
     const runningActive = await match(db, 'active', hoursAgo(2))
     const done = await match(db, 'completed', hoursAgo(30))
@@ -165,7 +165,7 @@ describe('startScheduler', () => {
 
   it('sweeps expired matches when it wakes, so the sweep needs no timer of its own', async () => {
     const db = await testDb()
-    const stale = await match(db, 'pending', hoursAgo(1))
+    const stale = await match(db, 'pending', hoursAgo(25))
     const c = fakeClock(NOW)
     const s = startScheduler({ db, post: vi.fn(async () => undefined), now: c.now }, { rescanMs: HOUR, timers: c.timers })
     await c.advance(0)

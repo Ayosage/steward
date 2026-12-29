@@ -13,6 +13,8 @@ export interface RateLimitVerdict {
 
 export interface RateLimiter {
   take(key: string): RateLimitVerdict
+  /** What `take` would say, without spending anything. */
+  peek(key: string): RateLimitVerdict
   /** Live bucket count, for tests and diagnostics. */
   size(): number
 }
@@ -22,7 +24,10 @@ export interface RateLimiterOptions {
   capacity: number
   /** Sustained rate, tokens added per minute. */
   refillPerMinute: number
-  /** Hard cap on tracked keys so a spray of spoofed sources cannot grow the map. */
+  /**
+   * Hard cap on tracked keys so a spray of sources cannot grow the map. At the cap the
+   * key unused for longest is forgotten: turning new ones away would let one spray lock everyone out.
+   */
   maxKeys?: number
   now?: () => number
 }
@@ -53,13 +58,13 @@ export function createRateLimiter(opts: RateLimiterOptions): RateLimiter {
       if (!bucket) {
         if (buckets.size >= maxKeys) {
           sweep(t)
-          // Still full: refuse new keys rather than grow. Keys already in the map
-          // (the game server, mid-burst) keep being served normally.
-          if (buckets.size >= maxKeys) return { allowed: false, retryAfter: 60 }
+          if (buckets.size >= maxKeys) buckets.delete(buckets.keys().next().value!)
         }
         bucket = { tokens: capacity, updatedAt: t }
-        buckets.set(key, bucket)
       }
+      // last used, last in line to be forgotten
+      buckets.delete(key)
+      buckets.set(key, bucket)
       bucket.tokens = Math.min(capacity, bucket.tokens + (t - bucket.updatedAt) * perMs)
       bucket.updatedAt = t
       if (bucket.tokens < 1) {
@@ -67,6 +72,11 @@ export function createRateLimiter(opts: RateLimiterOptions): RateLimiter {
       }
       bucket.tokens -= 1
       return { allowed: true, retryAfter: 0 }
+    },
+    peek(key) {
+      const bucket = buckets.get(key)
+      const tokens = bucket ? Math.min(capacity, bucket.tokens + (now() - bucket.updatedAt) * perMs) : capacity
+      return tokens >= 1 ? { allowed: true, retryAfter: 0 } : { allowed: false, retryAfter: Math.max(1, Math.ceil((1 - tokens) / perMs / 1000)) }
     },
     size: () => buckets.size,
   }
@@ -92,6 +102,9 @@ export function createWindowLimiter(opts: WindowLimiterOptions): RateLimiter {
   /** When each request in the window was let through, oldest first. */
   const taken = new Map<string, number[]>()
 
+  const recentFor = (key: string, t: number): number[] => (taken.get(key) ?? []).filter((at) => t - at < windowMs)
+  const wait = (recent: number[], t: number): RateLimitVerdict => ({ allowed: false, retryAfter: Math.max(1, Math.ceil((recent[0]! + windowMs - t) / 1000)) })
+
   const sweep = (t: number): void => {
     for (const [key, times] of taken) if (t - times.at(-1)! >= windowMs) taken.delete(key)
   }
@@ -101,16 +114,22 @@ export function createWindowLimiter(opts: WindowLimiterOptions): RateLimiter {
       const t = now()
       if (!taken.has(key) && taken.size >= maxKeys) {
         sweep(t)
-        if (taken.size >= maxKeys) return { allowed: false, retryAfter: Math.ceil(windowMs / 1000) }
+        if (taken.size >= maxKeys) taken.delete(taken.keys().next().value!)
       }
-      const recent = (taken.get(key) ?? []).filter((at) => t - at < windowMs)
+      const recent = recentFor(key, t)
+      taken.delete(key)
       if (recent.length >= limit) {
         taken.set(key, recent)
-        return { allowed: false, retryAfter: Math.max(1, Math.ceil((recent[0]! + windowMs - t) / 1000)) }
+        return wait(recent, t)
       }
       recent.push(t)
       taken.set(key, recent)
       return { allowed: true, retryAfter: 0 }
+    },
+    peek(key) {
+      const t = now()
+      const recent = recentFor(key, t)
+      return recent.length >= limit ? wait(recent, t) : { allowed: true, retryAfter: 0 }
     },
     size: () => taken.size,
   }

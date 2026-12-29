@@ -73,4 +73,24 @@ describe('processResult', () => {
     expect((await processResult(db, 'cb_good', { ...REPORT, code: 'ZZZZ' })).kind).toBe('unknown')
     expect((await processResult(db, 'cb_evil', REPORT)).kind).toBe('unauthorized')
   })
+
+  it('saves all of it or none of it, so the game can send it again', async () => {
+    const db = await testDb()
+    const m = await seed(db)
+    // Postgres refuses this placement, halfway through the seats
+    const broken = { ...REPORT, seats: [REPORT.seats[0]!, { ...REPORT.seats[1]!, placement: 2 ** 40 }] }
+    await expect(processResult(db, 'cb_good', broken)).rejects.toThrow()
+    const [after] = await db.select().from(matches).where(eq(matches.id, m.id))
+    expect(after!.status).toBe('active')
+    expect((await db.select().from(seats)).every((s) => s.placement === null)).toBe(true)
+    expect((await processResult(db, 'cb_good', REPORT)).kind).toBe('ok')
+  })
+
+  it('stores a report with characters Postgres cannot hold', async () => {
+    const db = await testDb()
+    await seed(db)
+    const odd = resultSchema.parse({ code: 'ABCD', status: 'completed', seats: [{ seatToken: 'st_alice', displayName: 'Al\u0000ice \ud800🎲', placement: 1, stats: { 'a\u0000': ['b\u0000'] } }] })
+    const out = await processResult(db, 'cb_good', odd)
+    expect(out.kind === 'ok' && out.seats.find((s) => s.seatToken === 'st_alice')).toMatchObject({ displayName: 'Alice 🎲', stats: { a: ['b'] } })
+  })
 })

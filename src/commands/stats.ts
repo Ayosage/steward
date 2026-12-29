@@ -21,11 +21,12 @@ export const statsCommand = {
       await interaction.reply({ content: 'Stats are per-server — use this in a server channel.' })
       return
     }
+    await interaction.deferReply()
     const target = interaction.options.getUser('user') ?? interaction.user
     const slug = interaction.options.getString('game') ?? undefined
     const rows = await playerStats(deps.db, interaction.guildId, target.id, slug)
     if (rows.length === 0) {
-      await interaction.reply({ content: `No completed games for <@${target.id}> yet.` })
+      await interaction.editReply({ content: `No completed games for <@${target.id}> yet.` })
       return
     }
     const lines = rows.map((r) => {
@@ -33,7 +34,7 @@ export const statsCommand = {
       return `**${name}** — ${r.games} game${r.games === 1 ? '' : 's'} · ${r.wins} win${r.wins === 1 ? '' : 's'} · ${pct(r.winRate)}`
     })
     const embed = new EmbedBuilder().setTitle(`Stats — ${target.displayName}`).setDescription(lines.join('\n')).setColor(0x2c6e8f)
-    await interaction.reply({ embeds: [embed] })
+    await interaction.editReply({ embeds: [embed] })
   },
 
   async autocomplete(interaction: AutocompleteInteraction): Promise<void> {
