@@ -41,6 +41,17 @@ export const games: readonly GameDef[] = [
     maxBots: 0,
     defaultPlayers: 2,
   },
+  {
+    slug: 'sneak',
+    name: 'SNEAK!',
+    launchUrl: process.env.SNEAK_API_URL ?? 'http://localhost:8801',
+    tokenEnvVar: 'SNEAK_LAUNCH_TOKEN',
+    minPlayers: 2,
+    maxPlayers: 6,
+    maxBots: 0,
+    // a room always has six places; whoever is there when the host starts plays
+    defaultPlayers: 6,
+  },
 ]
 
 export function getGame(slug: string): GameDef | undefined {
