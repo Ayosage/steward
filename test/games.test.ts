@@ -23,6 +23,10 @@ describe('game registry', () => {
     expect(validateLaunch(tak, 2, 1)).toBe('bots must be 0..0')
   })
 
+  it('lists sneak with the six places its rooms always have', () => {
+    expect(getGame('sneak')).toMatchObject({ minPlayers: 2, maxPlayers: 6, maxBots: 0, defaultPlayers: 6, tokenEnvVar: 'SNEAK_LAUNCH_TOKEN' })
+  })
+
   it('validates player and bot bounds', () => {
     const catan = getGame('catan')!
     expect(validateLaunch(catan, 4, 0)).toBeNull()

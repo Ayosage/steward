@@ -17,6 +17,7 @@ Playing:
 - `/catan` — alias for `/play game:catan` (CATAN on Meridian)
 - `/wordy` — alias for `/play game:wordy` (Wordy Champions, PvP Wordle for 2 to 8)
 - `/tak` — alias for `/play game:tak` (Tak, a road-building board game for two)
+- `/sneak` — alias for `/play game:sneak` (SNEAK!, a phone game of secret routes for 2 to 6)
 - **Join button** — ephemeral personal seat link (mints or reuses your seat)
 - `/games` — the library: name, player range, role mention if configured
 
@@ -43,7 +44,7 @@ Env vars (see `.env.example`): `DISCORD_TOKEN`, `DISCORD_APP_ID`,
 `DISCORD_GUILD_ID` (optional), `DATABASE_URL`, `WEBHOOK_PORT`,
 `PUBLIC_BASE_URL`, plus per-game launch settings (`MERIDIAN_API_URL`,
 `MERIDIAN_LAUNCH_TOKEN`, `WORDY_API_URL`, `WORDY_LAUNCH_TOKEN`,
-`TAK_API_URL`, `TAK_LAUNCH_TOKEN`).
+`TAK_API_URL`, `TAK_LAUNCH_TOKEN`, `SNEAK_API_URL`, `SNEAK_LAUNCH_TOKEN`).
 
 Note: `/roles setup` needs the bot to have Manage Roles and its own role
 positioned **above** the game roles it creates, or role toggling will fail.

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { matches, seats } from '../src/db/schema.js'
 import { catanCommand } from '../src/commands/catan.js'
+import { sneakCommand } from '../src/commands/sneak.js'
 import { takCommand } from '../src/commands/tak.js'
 import { wordyCommand } from '../src/commands/wordy.js'
 import { playCommand, type PlayDeps } from '../src/commands/play.js'
@@ -110,5 +111,14 @@ describe('/tak alias', () => {
     await takCommand.execute(fakeInteraction({}) as never, deps(db))
     const [match] = await db.select().from(matches)
     expect(match).toMatchObject({ gameSlug: 'tak', players: 2, bots: 0 })
+  })
+})
+
+describe('/sneak alias', () => {
+  it('launches a room with six places and leaves the start to the host', async () => {
+    const db = await testDb(), i = fakeInteraction({})
+    await sneakCommand.execute(i as never, deps(db))
+    const [match] = await db.select().from(matches)
+    expect(match).toMatchObject({ gameSlug: 'sneak', players: 6, bots: 0 })
   })
 })

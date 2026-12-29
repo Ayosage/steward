@@ -11,6 +11,7 @@ import { hubCommand } from './hub.js'
 import { leaderboardCommand } from './leaderboard.js'
 import { playCommand } from './play.js'
 import { rolesCommand } from './roles.js'
+import { sneakCommand } from './sneak.js'
 import { statsCommand } from './stats.js'
 import { takCommand } from './tak.js'
 import { wordyCommand } from './wordy.js'
@@ -28,6 +29,7 @@ export const commands: ReadonlyMap<string, Command> = new Map<string, Command>(
     catanCommand,
     wordyCommand,
     takCommand,
+    sneakCommand,
     gamesCommand,
     statsCommand,
     leaderboardCommand,

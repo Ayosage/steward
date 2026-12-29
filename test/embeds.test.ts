@@ -27,7 +27,7 @@ describe('matchEmbed / joinRow', () => {
   })
 
   it('says how the match starts, which differs for a game with a fixed table', () => {
-    expect(matchEmbed(getGame('catan')!, MATCH).toJSON().description).toContain('The host sets the table size')
+    expect(matchEmbed(getGame('catan')!, MATCH).toJSON().description).toContain('The host sets up the table')
     expect(matchEmbed(getGame('tak')!, { ...MATCH, players: 2, bots: 0 }).toJSON().description).toBe('Click **Join** for your personal seat link. The match starts when everyone has sat down.')
   })
 
